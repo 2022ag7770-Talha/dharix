@@ -1,0 +1,41 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+.next
+out
+dist
+
+# Testing
+coverage
+
+# Misc
+.DS_Store
+*.pem
+*.log
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.local
+
+# IDE
+.vscode
+.idea
+
+# Turbo
+.turbo
+
+# Database
+*.db
+*.sqlite
+
+# Build artifacts
+*.tsbuildinfo
+next-env.d.ts
+
+# OS
+Thumbs.db
+*.docx
+*.doc

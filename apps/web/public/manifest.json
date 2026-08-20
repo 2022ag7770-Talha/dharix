@@ -1,0 +1,10 @@
+{
+  "name": "Dharix",
+  "short_name": "Dharix",
+  "description": "Business Operating System",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#16a34a",
+  "icons": []
+}
