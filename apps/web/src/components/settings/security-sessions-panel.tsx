@@ -384,7 +384,8 @@ export function SecuritySessionsPanel() {
           <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-[#EFF6FF] dark:bg-blue-950/40 p-4 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold text-foreground">
-                Enter the 6-digit OTP sent to <strong>{contactOtpState.maskedDestination}</strong>:
+                Enter the 6-digit OTP sent to <strong>{contactOtpState.maskedDestination}</strong>{' '}
+                <span className="font-semibold text-[#1D4ED8] dark:text-blue-300">(valid for 5 minutes, single use)</span>:
               </p>
               {contactOtpState.deliveryMode === 'DEV_CONSOLE' && (
                 <span className="rounded-lg border border-amber-300 bg-[#FFFBEB] px-2.5 py-1 text-amber-900 font-semibold">
@@ -407,6 +408,19 @@ export function SecuritySessionsPanel() {
                 className="h-9 rounded-xl bg-[#059669] px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 {verifyContactOtpMutation.isPending ? 'Verifying...' : 'Confirm & Mark Verified ✓'}
+              </button>
+              <button
+                type="button"
+                disabled={sendContactOtpMutation.isPending}
+                onClick={() =>
+                  sendContactOtpMutation.mutate({
+                    channel: contactOtpState.channel,
+                    destination: contactOtpState.destination,
+                  })
+                }
+                className="h-9 rounded-xl border border-blue-300 bg-background px-3 text-xs font-bold text-[#1D4ED8] hover:bg-blue-50 disabled:opacity-50"
+              >
+                {sendContactOtpMutation.isPending ? 'Resending...' : 'Resend Code'}
               </button>
               <button
                 type="button"

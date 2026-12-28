@@ -490,31 +490,45 @@ export default function LoginPage() {
                       </>
                     ) : (
                       <>
-                        Enter the 6-digit verification code sent to <strong>{twoFactorChallenge.maskedEmail}</strong>.
+                        Enter the 6-digit verification code sent to <strong>{twoFactorChallenge.maskedEmail}</strong>.{' '}
+                        <span className="font-semibold text-[#1D4ED8] dark:text-blue-300">
+                          Valid for 5 minutes (single use).
+                        </span>
                       </>
                     )}
                   </p>
                 </div>
+
+                {otpSecondsLeft === 0 && !useFallbackCodeMode && (
+                  <div
+                    className="rounded-xl border border-amber-300 dark:border-amber-800 bg-[#FFFBEB] dark:bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200"
+                    data-testid="otp-expired-banner"
+                  >
+                    Verification code expired (valid for 5 minutes). Click <strong>Resend Code</strong> below to receive a fresh 6-digit code.
+                  </div>
+                )}
 
                 {twoFactorChallenge.deliveryMode === 'DEV_CONSOLE' && !useFallbackCodeMode && (
                   <div
                     className="rounded-xl border border-amber-300 dark:border-amber-800 bg-[#FFFBEB] dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
                     data-testid="dev-console-otp-banner"
                   >
-                    Local Dev Mode: SMTP/SMS credentials are not configured. Check your <strong>API server terminal</strong> for the 6-digit OTP code.
+                    Local Dev Mode: Check your <strong>API server terminal</strong> for the 6-digit OTP code.
                   </div>
                 )}
 
-                {/* Single unified green confirmation banner (Resend message overrides default SMTP notice) */}
+                {/* Single unified green confirmation banner (Resend message overrides default sent notice) */}
                 {!useFallbackCodeMode &&
-                  (resendNotice || twoFactorChallenge.deliveryMode === 'SMTP') && (
+                  (resendNotice ||
+                    twoFactorChallenge.deliveryMode === 'RESEND' ||
+                    twoFactorChallenge.deliveryMode === 'SMTP') && (
                     <div
                       className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-[#ECFDF5] dark:bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-[#059669] dark:text-emerald-300 flex items-center gap-2"
                       data-testid="otp-confirmation-banner"
                     >
                       <CheckCircle2 className="h-4 w-4 shrink-0" />
                       <span>
-                        {resendNotice || 'A 6-digit verification code has been sent to your email address.'}
+                        {resendNotice || 'A 6-digit verification code has been sent to your email address (valid for 5 minutes).'}
                       </span>
                     </div>
                   )}

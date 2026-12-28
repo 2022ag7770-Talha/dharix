@@ -17,7 +17,6 @@ import {
   decryptSecret,
   encryptSecret,
   generateBase32Secret,
-  generateNumericOtp,
   generateRecoveryCodes,
   isMasterSuperAdminEmail,
   maskEmail,
@@ -26,7 +25,6 @@ import {
   verifyTotpCode,
 } from '../../../common/security/security.utils';
 import {
-  getOtpTtlMinutes,
   hashOtpWithSecret,
   maskPhone,
   normalizePhoneE164,
@@ -1040,22 +1038,22 @@ export class AuthService {
 
     if (requires2fa) {
       const now = new Date();
-      const otpCode = randomInt(100000, 1000000).toString();
+      const otpCode = randomInt(100000, 999999).toString();
       const challengeToken = randomUUID();
-      const ttlMinutes = getOtpTtlMinutes();
-      const expiresAt = new Date(now.getTime() + ttlMinutes * 60 * 1000);
+      const ttlMinutes = 5;
+      const expiresAt = new Date(now.getTime() + 5 * 60 * 1000);
       const codeHash = hashOtpWithSecret(otpCode, challengeToken);
 
-      // 2FA login OTP delivery is Email-only for now (SMS/WhatsApp helper kept intact in NotificationOtpService for future use)
+      // Email-only 2FA delivery via Resend HTTP API
       const deliveryChannel: 'EMAIL' = 'EMAIL';
-      const deliveryDestination = dbUser.email;
+      const deliveryDestination = dbUser.email.trim().toLowerCase();
       const maskedDestination = maskEmail(deliveryDestination);
 
       await this.prisma.$transaction([
-        // Immediately invalidate all previous unconsumed LOGIN_2FA OTPs and challenges for this user
+        // Immediately invalidate all previous unused OTPs and challenges for this user / normalized email
         this.prisma.verificationOtp.updateMany({
           where: {
-            userId: dbUser.id,
+            OR: [{ userId: dbUser.id }, { destination: deliveryDestination }],
             purpose: 'LOGIN_2FA',
             consumedAt: null,
           },
@@ -1121,7 +1119,7 @@ export class AuthService {
         actorUserId: dbUser.id,
         actorRole,
         action: 'LOGIN_2FA_SENT',
-        reason: `6-digit Email 2FA code dispatched to ${maskedDestination} (${dispatch.mode || 'SMTP'})`,
+        reason: `6-digit Email 2FA code dispatched to ${maskedDestination} (${dispatch.mode || 'RESEND'})`,
         meta,
       });
 
@@ -1177,14 +1175,34 @@ export class AuthService {
       },
     });
 
+    const EXPIRED_OTP_MSG = 'Verification code has expired (valid for 5 minutes). Please request a new code.';
     const REPLACED_OR_EXPIRED_MSG =
       'This code has expired or been replaced by a newer code. Please use the latest code sent to you.';
 
     if (!challenge || !challenge.user || !challenge.user.isActive) {
       throw new UnauthorizedException('Invalid or expired verification session. Please log in again.');
     }
-    if (challenge.consumedAt || challenge.expiresAt < new Date()) {
+    if (challenge.consumedAt) {
       throw new UnauthorizedException(REPLACED_OR_EXPIRED_MSG);
+    }
+    if (new Date() > challenge.expiresAt) {
+      const now = new Date();
+      const normalizedEmail = challenge.user.email.trim().toLowerCase();
+      await this.prisma.$transaction([
+        this.prisma.authOtpChallenge.update({
+          where: { id: challenge.id },
+          data: { consumedAt: now },
+        }),
+        this.prisma.verificationOtp.updateMany({
+          where: {
+            OR: [{ userId: challenge.userId }, { destination: normalizedEmail }],
+            purpose: 'LOGIN_2FA',
+            consumedAt: null,
+          },
+          data: { consumedAt: now },
+        }),
+      ]);
+      throw new BadRequestException(EXPIRED_OTP_MSG);
     }
     if (challenge.attempts >= challenge.maxAttempts) {
       throw new HttpException(
@@ -1357,26 +1375,26 @@ export class AuthService {
     }
 
     const now = new Date();
-    let otpCode = randomInt(100000, 1000000).toString();
+    let otpCode = randomInt(100000, 999999).toString();
     let codeHash = hashOtpWithSecret(otpCode, challengeToken);
     // Guarantee the newly generated 6-digit code never repeats the previous code
     if (codeHash === challenge.codeHash) {
-      otpCode = randomInt(100000, 1000000).toString();
+      otpCode = randomInt(100000, 999999).toString();
       codeHash = hashOtpWithSecret(otpCode, challengeToken);
     }
-    const ttlMinutes = getOtpTtlMinutes();
-    const expiresAt = new Date(now.getTime() + ttlMinutes * 60 * 1000);
+    const ttlMinutes = 5;
+    const expiresAt = new Date(now.getTime() + 5 * 60 * 1000);
 
-    // Email-only dispatch for LOGIN_2FA resend (SMS/WhatsApp helper kept intact for future use)
+    // Email-only dispatch via Resend HTTP API
     const deliveryChannel: 'EMAIL' = 'EMAIL';
-    const deliveryDest = challenge.user.email;
+    const deliveryDest = challenge.user.email.trim().toLowerCase();
     const maskedDest = maskEmail(deliveryDest);
 
     await this.prisma.$transaction([
-      // Immediately invalidate all previous unconsumed LOGIN_2FA OTPs for this user
+      // Immediately invalidate all previous unused LOGIN_2FA OTPs for this user / normalized email
       this.prisma.verificationOtp.updateMany({
         where: {
-          userId: challenge.user.id,
+          OR: [{ userId: challenge.user.id }, { destination: deliveryDest }],
           purpose: 'LOGIN_2FA',
           consumedAt: null,
         },
@@ -1760,19 +1778,32 @@ export class AuthService {
       maskedDestination = maskPhone(normalized);
     }
 
-    const otpCode = generateNumericOtp(6);
-    const ttlMinutes = getOtpTtlMinutes();
-    const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
-    const otpRecord = await this.prisma.verificationOtp.create({
-      data: {
-        userId,
-        channel,
-        destination,
-        purpose: 'VERIFY_CONTACT',
-        otpHash: hashOtpWithSecret(otpCode, `verify:${userId}:${destination}`),
-        expiresAt,
-      },
-    });
+    const now = new Date();
+    const otpCode = randomInt(100000, 999999).toString();
+    const ttlMinutes = 5;
+    const expiresAt = new Date(now.getTime() + 5 * 60 * 1000);
+    const [, otpRecord] = await this.prisma.$transaction([
+      // Invalidate any previous unused VERIFY_CONTACT OTPs for this user or normalized destination
+      this.prisma.verificationOtp.updateMany({
+        where: {
+          OR: [{ userId }, { destination }],
+          channel,
+          purpose: 'VERIFY_CONTACT',
+          consumedAt: null,
+        },
+        data: { consumedAt: now },
+      }),
+      this.prisma.verificationOtp.create({
+        data: {
+          userId,
+          channel,
+          destination,
+          purpose: 'VERIFY_CONTACT',
+          otpHash: hashOtpWithSecret(otpCode, `verify:${userId}:${destination}`),
+          expiresAt,
+        },
+      }),
+    ]);
 
     const dispatch = this.otpService
       ? await this.otpService.sendOtp({
@@ -1826,8 +1857,15 @@ export class AuthService {
       orderBy: { createdAt: 'desc' },
     });
 
-    if (!otpRecord || otpRecord.expiresAt < new Date()) {
-      throw new BadRequestException('Verification code expired or not found. Please request a new code.');
+    if (!otpRecord) {
+      throw new BadRequestException('Verification code not found or already used. Please request a new code.');
+    }
+    if (new Date() > otpRecord.expiresAt) {
+      await this.prisma.verificationOtp.update({
+        where: { id: otpRecord.id },
+        data: { consumedAt: new Date() },
+      });
+      throw new BadRequestException('Verification code has expired (valid for 5 minutes). Please request a new code.');
     }
     if (otpRecord.attempts >= 5) {
       throw new HttpException(
@@ -1969,24 +2007,37 @@ export class AuthService {
       throw new BadRequestException('No recovery email or phone number is linked to this account. Ask your Store Owner or Dharix Manager to reset it.');
     }
 
-    const otpCode = generateNumericOtp(6);
-    const ttlMinutes = getOtpTtlMinutes();
-    const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
-    const otpRecord = await this.prisma.verificationOtp.create({
-      data: {
-        userId: user.id,
-        channel,
-        destination,
-        purpose: 'PASSWORD_RESET',
-        otpHash: hashOtpWithSecret(otpCode, `reset:${user.id}`),
-        expiresAt,
-      },
-    });
+    const now = new Date();
+    const normalizedDest = channel === 'EMAIL' ? destination.trim().toLowerCase() : destination;
+    const otpCode = randomInt(100000, 999999).toString();
+    const ttlMinutes = 5;
+    const expiresAt = new Date(now.getTime() + 5 * 60 * 1000);
+    const [, otpRecord] = await this.prisma.$transaction([
+      // Invalidate any previous unused PASSWORD_RESET OTPs for this user or normalized destination
+      this.prisma.verificationOtp.updateMany({
+        where: {
+          OR: [{ userId: user.id }, { destination: normalizedDest }],
+          purpose: 'PASSWORD_RESET',
+          consumedAt: null,
+        },
+        data: { consumedAt: now },
+      }),
+      this.prisma.verificationOtp.create({
+        data: {
+          userId: user.id,
+          channel,
+          destination: normalizedDest,
+          purpose: 'PASSWORD_RESET',
+          otpHash: hashOtpWithSecret(otpCode, `reset:${user.id}`),
+          expiresAt,
+        },
+      }),
+    ]);
 
     const dispatch = this.otpService
       ? await this.otpService.sendOtp({
           channel,
-          destination,
+          destination: normalizedDest,
           otpCode,
           purpose: 'PASSWORD_RESET',
           recipientName: user.name,
@@ -2033,8 +2084,12 @@ export class AuthService {
     if (!otpRecord || otpRecord.purpose !== 'PASSWORD_RESET' || otpRecord.consumedAt || !otpRecord.user?.isActive) {
       throw new BadRequestException('Invalid or expired password reset session. Request a new code.');
     }
-    if (otpRecord.expiresAt < new Date()) {
-      throw new BadRequestException('Reset OTP expired (5-minute TTL). Request a new code.');
+    if (new Date() > otpRecord.expiresAt) {
+      await this.prisma.verificationOtp.update({
+        where: { id: otpRecord.id },
+        data: { consumedAt: new Date() },
+      });
+      throw new BadRequestException('Verification code has expired (valid for 5 minutes). Please request a new code.');
     }
     if (otpRecord.attempts >= 5) {
       throw new HttpException(

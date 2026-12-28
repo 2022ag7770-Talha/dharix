@@ -1,17 +1,21 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Optional, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import nodemailer, { type Transporter } from 'nodemailer';
 
 export type OtpDeliveryChannel = 'EMAIL' | 'SMS_WHATSAPP';
 export type OtpPurpose = 'LOGIN_2FA' | 'VERIFY_CONTACT' | 'PASSWORD_RESET' | 'SENSITIVE_ACTION';
 
 export interface OtpDispatchResult {
   delivered: boolean;
-  mode: 'SMTP' | 'WEBHOOK' | 'DEV_CONSOLE' | 'UNCONFIGURED';
+  mode: 'RESEND' | 'WEBHOOK' | 'DEV_CONSOLE' | 'UNCONFIGURED';
   messageId?: string;
   errorMessage?: string;
 }
+
+const RESEND_API_URL = 'https://api.resend.com/emails';
+const DEFAULT_EMAIL_FROM = 'Dharix Forge <no-reply@dharix.app>';
+export const OTP_VALIDITY_MINUTES = 5;
+export const OTP_VALIDITY_MS = OTP_VALIDITY_MINUTES * 60 * 1000;
 
 /**
  * Normalizes Pakistani & international mobile numbers to E.164 (e.g. 0300-1234567 -> +923001234567).
@@ -54,8 +58,7 @@ export function validateStrongPassword(password: string): { valid: boolean; erro
 }
 
 export function getOtpTtlMinutes(): number {
-  const parsed = Number(process.env.OTP_TTL_MINUTES || 5);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(30, parsed) : 5;
+  return OTP_VALIDITY_MINUTES;
 }
 
 /**
@@ -91,7 +94,6 @@ function escapeHtml(text: string): string {
 
 function purposeMeta(purpose: OtpPurpose): {
   label: string;
-  title: string;
   subtitle: string;
   subjectPrefix: string;
 } {
@@ -99,30 +101,30 @@ function purposeMeta(purpose: OtpPurpose): {
     case 'PASSWORD_RESET':
       return {
         label: 'Password Reset',
-        title: 'Password Reset',
-        subtitle: 'We received a request to reset your Dharix Retail ERP account password. Enter the verification code below to continue.',
+        subtitle:
+          'We received a request to reset your Dharix Forge account password. Enter the 6-digit verification code below to continue.',
         subjectPrefix: 'Password Reset Verification Code',
       };
     case 'VERIFY_CONTACT':
       return {
-        label: 'Contact Verification',
-        title: 'Contact Verification',
-        subtitle: 'Confirm ownership of this email address to secure your Dharix Retail ERP account and enable two-factor authentication.',
-        subjectPrefix: 'Contact Verification Code',
+        label: 'Email Verification',
+        subtitle:
+          'Confirm ownership of this email address to secure your Dharix Forge account and enable two-factor authentication.',
+        subjectPrefix: 'Email Verification Code',
       };
     case 'SENSITIVE_ACTION':
       return {
         label: 'Security Action Confirmation',
-        title: 'Security Action Confirmation',
-        subtitle: 'Please confirm your requested security change on Dharix Retail ERP by entering the verification code below.',
+        subtitle:
+          'Please confirm your requested security change on Dharix Forge by entering the 6-digit verification code below.',
         subjectPrefix: 'Security Action Confirmation Code',
       };
     case 'LOGIN_2FA':
     default:
       return {
         label: 'Login Verification (2FA)',
-        title: 'Login Verification (2FA)',
-        subtitle: 'A sign-in attempt requires two-factor verification. Enter the 6-digit code below to complete your sign-in to Dharix Retail ERP.',
+        subtitle:
+          'A sign-in attempt requires two-factor verification. Enter the 6-digit code below to complete your sign-in to Dharix Forge.',
         subjectPrefix: 'Login Verification Code (2FA)',
       };
   }
@@ -131,7 +133,6 @@ function purposeMeta(purpose: OtpPurpose): {
 @Injectable()
 export class NotificationOtpService implements OnModuleInit {
   private readonly logger = new Logger(NotificationOtpService.name);
-  private smtpTransporter: Transporter | null = null;
 
   constructor(@Optional() private readonly configService?: ConfigService) {}
 
@@ -141,76 +142,23 @@ export class NotificationOtpService implements OnModuleInit {
     return (val || '').trim();
   }
 
-  private getResolvedSmtpConfig(): {
-    host: string;
-    port: number;
-    secure: boolean;
-    user: string;
-    pass: string;
-  } | null {
-    const host = this.env('SMTP_HOST');
-    const user = this.env('SMTP_USER');
-    const rawPass = this.env('SMTP_PASS');
-    // Gmail App Passwords are often copied in 4x4 groups with spaces ("xxxx xxxx xxxx xxxx")
-    const pass = host.toLowerCase().includes('gmail')
-      ? rawPass.replace(/\s+/g, '')
-      : rawPass;
-    if (!host || !user || !pass) return null;
-
-    const port = Number(this.env('SMTP_PORT') || 465);
-    const secureEnv = this.env('SMTP_SECURE');
-    const secure = secureEnv ? secureEnv.toLowerCase() === 'true' : port === 465;
-
-    return { host, port, secure, user, pass };
-  }
-
   async onModuleInit(): Promise<void> {
-    const cfg = this.getResolvedSmtpConfig();
+    const apiKey = this.env('RESEND_API_KEY');
+    const fromAddress = this.env('EMAIL_FROM') || DEFAULT_EMAIL_FROM;
 
-    if (!cfg) {
+    if (!apiKey) {
       this.logger.warn(
-        'SMTP status: Awaiting App Password (SMTP_HOST, SMTP_USER, or SMTP_PASS is blank in apps/api/.env — using DEV_CONSOLE OTP fallback in non-production).',
+        `Resend API status: RESEND_API_KEY is missing (EMAIL_FROM=${fromAddress}). Email OTP requests will fail until RESEND_API_KEY is configured.`,
       );
       return;
     }
 
-    const transporter = this.getOrCreateTransporter();
-    if (!transporter) return;
-
-    try {
-      await transporter.verify();
-      this.logger.log(
-        `SMTP status: Ready (${cfg.host}:${cfg.port} secure=${cfg.secure} authenticated as ${cfg.user})`,
-      );
-    } catch (err) {
-      this.logger.warn(
-        `SMTP status: Verification failed (${err instanceof Error ? err.message : String(err)}). Check SMTP_HOST/SMTP_USER/SMTP_PASS in apps/api/.env.`,
-      );
-    }
-  }
-
-  private getOrCreateTransporter(): Transporter | null {
-    const cfg = this.getResolvedSmtpConfig();
-    if (!cfg) return null;
-
-    if (!this.smtpTransporter) {
-      this.smtpTransporter = nodemailer.createTransport({
-        host: cfg.host,
-        port: cfg.port,
-        secure: cfg.secure,
-        auth: { user: cfg.user, pass: cfg.pass },
-        connectionTimeout: 8000,
-        greetingTimeout: 8000,
-        socketTimeout: 10000,
-      });
-    }
-
-    return this.smtpTransporter;
+    this.logger.log(`Resend API status: Ready (endpoint=${RESEND_API_URL}, from=${fromAddress})`);
   }
 
   /**
-   * Sends a branded Dharix HTML Email OTP via Nodemailer.
-   * Falls back cleanly to terminal console logging in non-production when SMTP creds are unset.
+   * Sends a branded Dharix Forge 6-digit verification code via the Resend HTTP API.
+   * Throws a clear ServiceUnavailableException if RESEND_API_KEY is missing or Resend returns non-2xx.
    */
   async sendEmailOtp(
     toEmail: string,
@@ -218,55 +166,47 @@ export class NotificationOtpService implements OnModuleInit {
     purpose: OtpPurpose,
     recipientName?: string,
   ): Promise<OtpDispatchResult> {
-    const isProd = process.env.NODE_ENV === 'production';
-    const ttlMinutes = getOtpTtlMinutes();
-    const meta = purposeMeta(purpose);
-    const transporter = this.getOrCreateTransporter();
+    const normalizedEmail = String(toEmail || '').trim().toLowerCase();
+    const apiKey = this.env('RESEND_API_KEY');
+    const from = this.env('EMAIL_FROM') || DEFAULT_EMAIL_FROM;
 
-    if (!transporter) {
-      if (!isProd) {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[DEV EMAIL OTP] To: ${toEmail} | Purpose: ${purpose} | Code: ${otpCode} | TTL: ${ttlMinutes}m`,
-        );
-        return { delivered: true, mode: 'DEV_CONSOLE' };
-      }
-      this.logger.error(`SMTP credentials missing in production; could not deliver ${purpose} OTP to ${toEmail}`);
-      return {
-        delivered: false,
-        mode: 'UNCONFIGURED',
-        errorMessage: 'Verification code delivery failed. Please try again or use your alternate contact.',
-      };
+    if (!apiKey) {
+      this.logger.error(`RESEND_API_KEY is missing; cannot send ${purpose} OTP email to ${normalizedEmail}`);
+      throw new ServiceUnavailableException(
+        'Email verification service is not configured (RESEND_API_KEY is missing). Please contact Dharix support.',
+      );
     }
 
-    const fromName = this.env('SMTP_FROM_NAME') || 'Dharix Security';
-    const fromEmail = this.env('SMTP_FROM_EMAIL') || this.env('SMTP_USER') || 'no-reply@dharix.com';
+    const ttlMinutes = OTP_VALIDITY_MINUTES;
+    const meta = purposeMeta(purpose);
+    const subject = `${otpCode} is your Dharix Forge verification code`;
     const greetingName = recipientName?.trim() || 'there';
     const greetingHtml = `Hello ${escapeHtml(greetingName)},`;
     const greetingText = `Hello ${greetingName},`;
-    const requestTimestamp = new Date().toLocaleString('en-US', {
-      dateStyle: 'medium',
-      timeStyle: 'medium',
-      timeZone: 'Asia/Karachi',
-    }) + ' PKT';
+    const requestTimestamp =
+      new Date().toLocaleString('en-US', {
+        dateStyle: 'medium',
+        timeStyle: 'medium',
+        timeZone: 'Asia/Karachi',
+      }) + ' PKT';
 
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0" />
-  <title>Dharix ${escapeHtml(meta.subjectPrefix)}</title>
+  <title>${escapeHtml(subject)}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;-webkit-font-smoothing:antialiased;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F8FAFC;padding:28px 16px;">
     <tr>
       <td align="center">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(11,30,59,0.06);">
-          <!-- Corporate Brand Header -->
+          <!-- Branded Dharix Forge Header (#0B1E3B -> #1D4ED8) -->
           <tr>
             <td style="background:#0B1E3B;background:linear-gradient(135deg,#0B1E3B 0%,#1D4ED8 100%);padding:28px 32px;text-align:left;">
-              <div style="font-size:24px;font-weight:900;letter-spacing:-0.03em;color:#FFFFFF;line-height:1.1;">Dharix</div>
-              <div style="font-size:11px;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:#BFDBFE;margin-top:4px;">RETAIL ERP</div>
+              <div style="font-size:24px;font-weight:900;letter-spacing:-0.03em;color:#FFFFFF;line-height:1.1;">Dharix Forge</div>
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:#BFDBFE;margin-top:4px;">RETAIL ERP &amp; POS SECURITY</div>
             </td>
           </tr>
 
@@ -290,8 +230,11 @@ export class NotificationOtpService implements OnModuleInit {
                     <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#1D4ED8;margin-bottom:10px;">
                       6-Digit Verification Code
                     </div>
-                    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono',monospace;font-size:32px;font-weight:900;letter-spacing:10px;font-variant-numeric:tabular-nums;color:#0B1E3B;padding-left:10px;line-height:1.2;">
+                    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono',monospace;font-size:34px;font-weight:900;letter-spacing:10px;font-variant-numeric:tabular-nums;color:#0B1E3B;padding-left:10px;line-height:1.2;">
                       ${escapeHtml(otpCode)}
+                    </div>
+                    <div style="font-size:12px;font-weight:600;color:#1D4ED8;margin-top:12px;">
+                      This code expires in ${ttlMinutes} minutes and can only be used once.
                     </div>
                   </td>
                 </tr>
@@ -312,7 +255,7 @@ export class NotificationOtpService implements OnModuleInit {
                       </tr>
                       <tr>
                         <td colspan="2" style="padding-top:10px;border-top:1px solid #E2E8F0;font-size:12px;color:#475569;line-height:1.55;">
-                          <strong style="color:#0B1E3B;">Security Notice:</strong> Never share this code with anyone. Dharix staff will never ask for your verification code.
+                          <strong style="color:#0B1E3B;">Security Notice:</strong> Never share this code with anyone. Dharix Forge staff will never ask for your verification code.
                         </td>
                       </tr>
                     </table>
@@ -326,7 +269,7 @@ export class NotificationOtpService implements OnModuleInit {
           <tr>
             <td style="background-color:#F8FAFC;border-top:1px solid #E2E8F0;padding:16px 32px;text-align:center;">
               <p style="margin:0;font-size:11px;color:#64748B;line-height:1.5;">
-                Dharix Retail ERP &amp; POS &middot; Automated Security Notification &middot; Do not reply to this email
+                Dharix Forge &middot; Retail ERP &amp; POS &middot; Automated Security Notification &middot; Do not reply to this email
               </p>
             </td>
           </tr>
@@ -338,8 +281,8 @@ export class NotificationOtpService implements OnModuleInit {
 </html>`;
 
     const text = [
-      'Dharix — RETAIL ERP',
-      `${meta.label}`,
+      'Dharix Forge — RETAIL ERP & POS SECURITY',
+      meta.label,
       '',
       greetingText,
       '',
@@ -347,31 +290,68 @@ export class NotificationOtpService implements OnModuleInit {
       '',
       `Your 6-digit verification code: ${otpCode}`,
       '',
-      `Code Validity : ${ttlMinutes} minutes (single use, max 5 attempts)`,
+      `Code Validity : Expires in ${ttlMinutes} minutes (single use, max 5 attempts)`,
       `Request Time  : ${requestTimestamp}`,
       '',
-      'Security Notice: Never share this code with anyone. Dharix staff will never ask for your verification code.',
+      'Security Notice: Never share this code with anyone. Dharix Forge staff will never ask for your verification code.',
       '',
       '---',
-      'Dharix Retail ERP & POS · Automated Security Notification · Do not reply to this email',
+      'Dharix Forge · Retail ERP & POS · Automated Security Notification · Do not reply to this email',
     ].join('\n');
 
+    const controller = new AbortController();
+    const timeoutMs = Math.max(3000, Number(this.env('RESEND_TIMEOUT_MS') || 10000));
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
-      const info = await transporter.sendMail({
-        from: `"${fromName}" <${fromEmail}>`,
-        to: toEmail,
-        subject: `Dharix ${meta.subjectPrefix}`,
-        text,
-        html,
+      const response = await fetch(RESEND_API_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [normalizedEmail],
+          subject,
+          html,
+          text,
+        }),
+        signal: controller.signal,
       });
-      return { delivered: true, mode: 'SMTP', messageId: info?.messageId };
-    } catch (err) {
-      this.logger.error(`SMTP sendEmailOtp failed for ${toEmail}: ${err instanceof Error ? err.message : String(err)}`);
+
+      const bodyText = await response.text().catch(() => '');
+      let parsed: { id?: string; message?: string; name?: string } | null = null;
+      try {
+        parsed = bodyText ? (JSON.parse(bodyText) as { id?: string; message?: string; name?: string }) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!response.ok) {
+        const detail = parsed?.message || bodyText || `HTTP ${response.status}`;
+        this.logger.error(
+          `Resend API error (${response.status}) sending ${purpose} OTP to ${normalizedEmail}: ${detail}`,
+        );
+        throw new ServiceUnavailableException(
+          `Failed to deliver verification email via Resend (HTTP ${response.status}). Please try again.`,
+        );
+      }
+
       return {
-        delivered: false,
-        mode: 'SMTP',
-        errorMessage: 'Verification code delivery failed. Please try again or use your alternate contact.',
+        delivered: true,
+        mode: 'RESEND',
+        messageId: parsed?.id,
       };
+    } catch (err) {
+      if (err instanceof ServiceUnavailableException) throw err;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Resend API request failed for ${normalizedEmail}: ${errMsg}`);
+      throw new ServiceUnavailableException(
+        'Verification email delivery timed out or failed. Please try again in a moment.',
+      );
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -385,7 +365,7 @@ export class NotificationOtpService implements OnModuleInit {
     purpose: OtpPurpose,
   ): Promise<OtpDispatchResult> {
     const isProd = process.env.NODE_ENV === 'production';
-    const ttlMinutes = getOtpTtlMinutes();
+    const ttlMinutes = OTP_VALIDITY_MINUTES;
     const webhookUrl = process.env.SMS_WEBHOOK_URL?.trim();
 
     if (!webhookUrl) {

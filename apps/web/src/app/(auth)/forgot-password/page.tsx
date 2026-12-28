@@ -20,6 +20,8 @@ export default function ForgotPasswordPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const strength = evaluatePasswordStrength(newPassword);
@@ -27,6 +29,7 @@ export default function ForgotPasswordPage() {
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setResendNotice(null);
     setLoading(true);
     try {
       const res = await fetch(`${API_URL}/auth/forgot-password/request`, {
@@ -36,17 +39,48 @@ export default function ForgotPasswordPage() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.message || 'Could not send reset code.');
+        throw new Error(
+          Array.isArray(data?.message) ? data.message.join(', ') : data?.message || 'Could not send reset code.',
+        );
       }
       setResetToken(data.resetToken);
       setChannel(data.channel === 'SMS_WHATSAPP' ? 'SMS_WHATSAPP' : 'EMAIL');
       setMaskedDestination(data.maskedDestination || '');
       setDeliveryMode(data.deliveryMode || null);
+      setOtpCode('');
       setStep('reset');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to request password reset.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendResetOtp = async () => {
+    setError(null);
+    setResendNotice(null);
+    setResending(true);
+    try {
+      const res = await fetch(`${API_URL}/auth/forgot-password/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: identifier.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          Array.isArray(data?.message) ? data.message.join(', ') : data?.message || 'Could not resend reset code.',
+        );
+      }
+      setResetToken(data.resetToken);
+      setMaskedDestination(data.maskedDestination || maskedDestination);
+      setDeliveryMode(data.deliveryMode || deliveryMode);
+      setOtpCode('');
+      setResendNotice('A fresh 6-digit verification code has been sent (valid for 5 minutes).');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend reset code.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -157,9 +191,17 @@ export default function ForgotPasswordPage() {
               )}
               <span>
                 We sent a 6-digit OTP via <strong>{channel === 'SMS_WHATSAPP' ? 'SMS / WhatsApp' : 'Email'}</strong> to{' '}
-                <strong className="text-slate-900 dark:text-white">{maskedDestination}</strong> (valid 5 minutes).
+                <strong className="text-slate-900 dark:text-white">{maskedDestination}</strong>.{' '}
+                <span className="font-semibold text-[#1D4ED8] dark:text-blue-300">Valid for 5 minutes (single use).</span>
               </span>
             </div>
+
+            {resendNotice && (
+              <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-[#ECFDF5] dark:bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-[#059669] dark:text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{resendNotice}</span>
+              </div>
+            )}
 
             {deliveryMode === 'DEV_CONSOLE' && (
               <div className="rounded-xl border border-amber-300 bg-[#FFFBEB] px-3 py-2 text-xs text-amber-900">
@@ -223,6 +265,28 @@ export default function ForgotPasswordPage() {
               <KeyRound className="h-4 w-4" />
               <span>{loading ? 'Updating Password...' : 'Verify OTP & Reset Password'}</span>
             </button>
+
+            <div className="flex items-center justify-between text-xs pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('request');
+                  setError(null);
+                  setResendNotice(null);
+                }}
+                className="font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400"
+              >
+                ← Change Email / ID
+              </button>
+              <button
+                type="button"
+                disabled={resending}
+                onClick={handleResendResetOtp}
+                className="font-bold text-[#1D4ED8] hover:underline disabled:opacity-50"
+              >
+                {resending ? 'Resending...' : 'Resend Code'}
+              </button>
+            </div>
           </form>
         )}
 
