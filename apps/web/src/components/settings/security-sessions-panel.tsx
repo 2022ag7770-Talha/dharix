@@ -217,25 +217,6 @@ export function SecuritySessionsPanel() {
     },
   });
 
-  const toggleSingleIpMutation = useMutation({
-    mutationFn: (enabled: boolean) => resources.authToggleSingleIp(enabled),
-    onSuccess: (res) => {
-      setFeedback({
-        type: 'success',
-        text: res.enforceSingleIp
-          ? 'Single-IP Session Lock enabled — requests from any different IP will end the active session.'
-          : 'Single-IP Session Lock disabled — rotating mobile/ISP IPs will stay signed in.',
-      });
-      queryClient.invalidateQueries({ queryKey: ['auth-security-profile'] });
-    },
-    onError: (err: { response?: { data?: { message?: string } }; message?: string }) => {
-      setFeedback({
-        type: 'error',
-        text: err?.response?.data?.message || err?.message || 'Could not update Single-IP Session Lock.',
-      });
-    },
-  });
-
   const revokeSessionMutation = useMutation({
     mutationFn: (sessionId: string) => resources.authRevokeSession(sessionId),
     onSuccess: () => {
@@ -818,15 +799,13 @@ export function SecuritySessionsPanel() {
                 <h3 className="text-sm font-black text-foreground">
                   Active Sessions &amp; Devices ({profile?.activeSessions.length ?? 0})
                 </h3>
-                {(profile?.enforceSingleIp || profile?.globalSingleIpEnforced) && (
-                  <span
-                    data-testid="single-ip-lock-badge"
-                    className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-bold text-[#059669]"
-                  >
-                    <Lock className="h-3 w-3" />
-                    <span>Single-IP Lock Active</span>
-                  </span>
-                )}
+                <span
+                  data-testid="single-browser-lock-badge"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-bold text-[#059669]"
+                >
+                  <Lock className="h-3 w-3" />
+                  <span>Single Active Browser Enforced</span>
+                </span>
               </div>
               <p className="text-xs text-muted-foreground">
                 Short-lived 15-min Access JWTs + rotating 7-day Refresh Tokens (tokenVersion #{profile?.tokenVersion ?? 1}).
@@ -845,7 +824,7 @@ export function SecuritySessionsPanel() {
           </button>
         </div>
 
-        {/* Single-IP Session Lock Policy Toggle */}
+        {/* Single Active Browser Session Policy Notice */}
         <div
           data-testid="single-ip-lock-card"
           className="rounded-xl border border-border bg-muted/20 p-4 flex flex-wrap items-center justify-between gap-3"
@@ -853,45 +832,22 @@ export function SecuritySessionsPanel() {
           <div className="space-y-0.5 max-w-2xl">
             <p className="text-xs font-black text-foreground flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-[#1D4ED8]" />
-              <span>Single-IP Session Lock</span>
+              <span>Single Active Browser Session Lock</span>
               {profile?.lastLoginIp && (
                 <span className="font-mono text-xs font-semibold text-muted-foreground">
-                  · Current IP: {profile.lastLoginIp}
+                  · Last Recorded IP: {profile.lastLoginIp}
                 </span>
               )}
             </p>
             <p className="text-xs text-muted-foreground">
-              Binds your active session strictly to the login IP address and immediately revokes access if a token is used from a different IP. Defaults <strong>ON</strong> for Platform Admin &amp; Dharix Manager accounts; optional for store counters whose Pakistani 4G/ISP IPs may rotate mid-shift.
+              Each account can only remain signed in on <strong>one browser or device at a time</strong> (enforced via database <code>tokenVersion</code> &amp; <code>activeSessionId</code>). Signing in elsewhere automatically logs out the previous session. Client IP addresses are recorded strictly for security auditing and will not interrupt active shifts when ISP or mobile IPs rotate.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {profile?.globalSingleIpEnforced ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#059669]">
-                <Lock className="h-3.5 w-3.5" />
-                <span>Enforced Globally</span>
-              </span>
-            ) : (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(profile?.enforceSingleIp)}
-                data-testid="single-ip-toggle-btn"
-                disabled={toggleSingleIpMutation.isPending || !profile}
-                onClick={() => toggleSingleIpMutation.mutate(!profile?.enforceSingleIp)}
-                className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-bold transition-colors disabled:opacity-50 ${
-                  profile?.enforceSingleIp
-                    ? 'border-emerald-300 bg-[#ECFDF5] text-[#059669] hover:bg-emerald-100'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${
-                    profile?.enforceSingleIp ? 'bg-[#10B981]' : 'bg-slate-400'
-                  }`}
-                />
-                <span>{profile?.enforceSingleIp ? 'Single-IP Lock: ON' : 'Single-IP Lock: OFF'}</span>
-              </button>
-            )}
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#059669]">
+              <Lock className="h-3.5 w-3.5" />
+              <span>Always Active</span>
+            </span>
           </div>
         </div>
 

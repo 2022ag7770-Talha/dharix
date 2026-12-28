@@ -7,8 +7,8 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // Trust first reverse-proxy hop (Nginx / Cloudflare / Vercel) so real client IPs are read accurately
-  app.getHttpAdapter().getInstance().set('trust proxy', 1);
+  // Trust first reverse-proxy hop (Render / Nginx / Cloudflare / Vercel) so req.ip reads real client IPs
+  app.set('trust proxy', 1);
 
   // Security headers via Helmet (CSP is additionally tuned on Next.js web responses)
   app.use(

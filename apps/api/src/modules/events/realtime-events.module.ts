@@ -134,7 +134,7 @@ export class RealtimeEventsController {
       throw new UnauthorizedException('Missing authentication token for event stream');
     }
 
-    let payload: { sub?: string; tv?: number; tokenVersion?: number; sessionId?: string; businessId?: string; storeId?: string };
+    let payload: { sub?: string; tv?: number; tokenVersion?: number; sid?: string; sessionId?: string; businessId?: string; storeId?: string };
     try {
       payload = this.jwtService.verify(token, {
         secret: process.env.JWT_SECRET || 'change-me',
@@ -157,13 +157,15 @@ export class RealtimeEventsController {
     }
 
     const tokenVer = typeof payload.tokenVersion === 'number' ? payload.tokenVersion : payload.tv;
+    const tokenSid = payload.sid || payload.sessionId;
     if (
       (typeof tokenVer === 'number' && tokenVer !== dbUser.tokenVersion) ||
-      (payload.sessionId && dbUser.activeSessionId && payload.sessionId !== dbUser.activeSessionId)
+      (tokenSid && (!dbUser.activeSessionId || tokenSid !== dbUser.activeSessionId))
     ) {
       throw new UnauthorizedException({
         code: 'SESSION_REPLACED',
-        message: 'You were logged out because your account was signed in on another browser or device.',
+        message:
+          'Your account was signed in from another browser or device. Only one active session is allowed at a time.',
       });
     }
 
@@ -181,7 +183,7 @@ export class RealtimeEventsController {
 
     return this.eventsService.subscribeForClient({
       userId: dbUser.id,
-      sessionId: payload.sessionId,
+      sessionId: tokenSid,
       isSuperAdmin: Boolean(dbUser.isSuperAdmin),
       isDharixManager: Boolean(dbUser.isDharixManager),
       businessId: payload.businessId,

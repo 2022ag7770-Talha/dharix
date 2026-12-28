@@ -442,7 +442,7 @@ export default function LoginPage() {
               >
                 <span className="shrink-0">🔒</span>
                 <span>
-                  <strong>Session Ended:</strong> Your account was signed in from another browser or device. For security, this session has been logged out.
+                  <strong>Session Ended:</strong> Your account was signed in from another browser or device. Each account can only be active in one browser at a time.
                 </span>
               </div>
             )}

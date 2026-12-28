@@ -798,6 +798,7 @@ export class AuthService {
         sub: fullUser.id,
         tv: currentTokenVersion,
         tokenVersion: currentTokenVersion,
+        sid: activeSessionId,
         sessionId: activeSessionId,
         ipAddress: resolvedIp,
         isSuperAdmin: effectiveSuperAdmin,
@@ -887,6 +888,7 @@ export class AuthService {
       sub: fullUser.id,
       tv: currentTokenVersion,
       tokenVersion: currentTokenVersion,
+      sid: activeSessionId,
       sessionId: activeSessionId,
       ipAddress: resolvedIp,
       isSuperAdmin: effectiveSuperAdmin,
@@ -1492,13 +1494,8 @@ export class AuthService {
 
     const isMaster = Boolean(user.isSuperAdmin && isMasterSuperAdminEmail(user.email));
     const isPlatformUser = isMaster || Boolean(user.isDharixManager);
-    const globalSingleIpEnforced =
-      (process.env.ENFORCE_SINGLE_IP || '').toLowerCase() === 'true';
-    const effectiveSingleIp =
-      globalSingleIpEnforced ||
-      (user.enforceSingleIp !== null && user.enforceSingleIp !== undefined
-        ? user.enforceSingleIp
-        : isPlatformUser);
+    const strictIpLockEnabled =
+      (process.env.ENABLE_STRICT_IP_LOCK || '').toLowerCase() === 'true';
 
     return {
       email: user.email,
@@ -1519,8 +1516,8 @@ export class AuthService {
       hasTotpConfigured: Boolean(user.totpSecret),
       recoveryCodesRemaining: user.twoFactorRecoveryCodes?.length ?? 0,
       tokenVersion: user.tokenVersion,
-      enforceSingleIp: effectiveSingleIp,
-      globalSingleIpEnforced,
+      enforceSingleIp: strictIpLockEnabled,
+      globalSingleIpEnforced: strictIpLockEnabled,
       lastLoginIp: user.lastLoginIp ? normalizeClientIp(user.lastLoginIp) : null,
       activeSessions: sessions.map((s) => ({
         ...s,
@@ -2343,6 +2340,7 @@ export class AuthService {
         email: string;
         tv?: number;
         tokenVersion?: number;
+        sid?: string;
         sessionId?: string;
         ipAddress?: string;
         fam?: string;
@@ -2370,13 +2368,15 @@ export class AuthService {
       }
 
       const tokenVer = typeof verified.tokenVersion === 'number' ? verified.tokenVersion : verified.tv;
+      const tokenSid = verified.sid || verified.sessionId;
       if (
         (typeof tokenVer === 'number' && tokenVer !== dbUser.tokenVersion) ||
-        (verified.sessionId && dbUser.activeSessionId && verified.sessionId !== dbUser.activeSessionId)
+        (tokenSid && (!dbUser.activeSessionId || tokenSid !== dbUser.activeSessionId))
       ) {
         throw new UnauthorizedException({
           code: 'SESSION_REPLACED',
-          message: 'You were logged out because your account was signed in on another browser or device.',
+          message:
+            'Your account was signed in from another browser or device. Only one active session is allowed at a time.',
         });
       }
 
@@ -2398,7 +2398,8 @@ export class AuthService {
         }
         throw new UnauthorizedException({
           code: 'SESSION_REPLACED',
-          message: 'You were logged out because your account was signed in on another browser or device.',
+          message:
+            'Your account was signed in from another browser or device. Only one active session is allowed at a time.',
         });
       }
 
@@ -2406,16 +2407,11 @@ export class AuthService {
         throw new UnauthorizedException('Refresh token expired');
       }
 
-      // Enforce Single-IP Session Lock on refresh as well
+      // Strict IP locking is disabled by default so rotating proxy/ISP IPs never interrupt active sessions
       const effectiveSuperAdmin = Boolean(dbUser.isSuperAdmin && isMasterSuperAdminEmail(dbUser.email));
-      const globalEnforce = (process.env.ENFORCE_SINGLE_IP || '').toLowerCase() === 'true';
-      const singleIpActive =
-        globalEnforce ||
-        (dbUser.enforceSingleIp !== null && dbUser.enforceSingleIp !== undefined
-          ? dbUser.enforceSingleIp
-          : effectiveSuperAdmin || Boolean(dbUser.isDharixManager));
+      const strictIpLockEnabled = (process.env.ENABLE_STRICT_IP_LOCK || '').toLowerCase() === 'true';
 
-      if (singleIpActive) {
+      if (strictIpLockEnabled) {
         const recordedIp = verified.ipAddress || stored.ipAddress || dbUser.lastLoginIp;
         const incomingIp = meta?.ipAddress;
         if (recordedIp && incomingIp && !isSameClientIp(incomingIp, recordedIp)) {
@@ -2467,12 +2463,17 @@ export class AuthService {
   }
 
   async logout(userId: string, refreshToken?: string, meta?: RequestMeta) {
-    if (refreshToken) {
-      await this.prisma.refreshToken.updateMany({
-        where: { userId, token: refreshToken, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-    }
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { tokenVersion: { increment: 1 }, activeSessionId: null },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { userId, ...(refreshToken ? { token: refreshToken } : {}), revokedAt: null },
+        data: { revokedAt: now },
+      }),
+    ]);
     const dbUser = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {

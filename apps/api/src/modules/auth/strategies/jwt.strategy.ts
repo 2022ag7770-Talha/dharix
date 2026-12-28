@@ -33,6 +33,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       email: string;
       tv?: number;
       tokenVersion?: number;
+      sid?: string;
       sessionId?: string;
       ipAddress?: string;
       businessId?: string;
@@ -67,33 +68,34 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       );
     }
 
-    // Strict Single-Browser Active Session check: verify both tokenVersion and activeSessionId
+    // Strict Single Active Browser / Session check: verify both tokenVersion and activeSessionId (sid)
     const tokenVer = typeof payload.tokenVersion === 'number' ? payload.tokenVersion : payload.tv;
+    const tokenSid = payload.sid || payload.sessionId;
     const versionMismatch = typeof tokenVer === 'number' && tokenVer !== dbUser.tokenVersion;
     const sessionMismatch = Boolean(
-      payload.sessionId && dbUser.activeSessionId && payload.sessionId !== dbUser.activeSessionId,
+      tokenSid && (!dbUser.activeSessionId || tokenSid !== dbUser.activeSessionId),
     );
     if (versionMismatch || sessionMismatch) {
       throw new UnauthorizedException({
         code: 'SESSION_REPLACED',
-        message: 'You were logged out because your account was signed in on another browser or device.',
+        message:
+          'Your account was signed in from another browser or device. Only one active session is allowed at a time.',
       });
     }
 
     // Bind sole platform SUPER_ADMIN root privilege strictly to talhakhaliddhariwal@gmail.com
     const effectiveSuperAdmin = Boolean(dbUser.isSuperAdmin && isMasterSuperAdminEmail(dbUser.email));
 
-    // Single-IP Session Lock check: default ON for SUPER_ADMIN / DHARIX_MANAGER, configurable per user or global ENFORCE_SINGLE_IP=true
-    const globalEnforce =
-      (this.configService.get<string>('ENFORCE_SINGLE_IP') || process.env.ENFORCE_SINGLE_IP || '').toLowerCase() ===
-      'true';
-    const singleIpActive =
-      globalEnforce ||
-      (dbUser.enforceSingleIp !== null && dbUser.enforceSingleIp !== undefined
-        ? dbUser.enforceSingleIp
-        : effectiveSuperAdmin || Boolean(dbUser.isDharixManager));
+    // Strict IP locking is DISABLED by default so rotating ISP/Render/Vercel proxy IPs never cause false logouts.
+    // Client IPs remain recorded in AuditLog & RefreshToken for security auditing.
+    const strictIpLockEnabled =
+      (
+        this.configService.get<string>('ENABLE_STRICT_IP_LOCK') ||
+        process.env.ENABLE_STRICT_IP_LOCK ||
+        ''
+      ).toLowerCase() === 'true';
 
-    if (singleIpActive) {
+    if (strictIpLockEnabled) {
       const recordedIp = payload.ipAddress || dbUser.lastLoginIp;
       const incomingIp = getClientIp(req);
       if (recordedIp && incomingIp && !isSameClientIp(incomingIp, recordedIp)) {
