@@ -19,7 +19,10 @@
     ],
     "paths": {
       "@/*": ["./src/*"],
-      "@dharx/types": ["../packages/types/src/index.ts"]
+      "@dharx/types": ["../../packages/types/src/index.ts"],
+      "@dharx/ui": ["../../packages/ui/src/index.ts"],
+      "@dharx/config": ["../../packages/config/src/index.ts"],
+      "@dharx/utils": ["../../packages/utils/src/index.ts"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],

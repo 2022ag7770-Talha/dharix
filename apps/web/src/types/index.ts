@@ -3,7 +3,11 @@ import { z } from 'zod';
 export const BusinessSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(255),
-  slug: z.string().min(1).max(100).regex(/^[a-z0-9-]+$/),
+  slug: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-z0-9-]+$/),
   email: z.string().email().optional(),
   phone: z.string().optional(),
   address: z.string().optional(),

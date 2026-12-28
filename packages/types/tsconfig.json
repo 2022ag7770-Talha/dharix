@@ -15,9 +15,6 @@
     "noFallthroughCasesInSwitch": true,
     "moduleResolution": "node",
     "baseUrl": ".",
-    "paths": {
-      "@dharx/types": ["./src/index"]
-    },
     "outDir": "./dist",
     "rootDir": "./src",
     "esModuleInterop": true,

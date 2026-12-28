@@ -1,0 +1,306 @@
+'use client';
+
+import { Printer, Receipt, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { PayrollRunItemRecord, PayrollRunRecord } from '@/lib/resources';
+
+type PayslipModalProps = {
+  isOpen: boolean;
+  onClose: () => void;
+  companyName: string;
+  branchName: string;
+  run: PayrollRunRecord | null;
+  item: PayrollRunItemRecord | null;
+};
+
+function fmtRs(val: number): string {
+  return `Rs. ${Math.round(val).toLocaleString()}`;
+}
+
+export function PayslipModal({ isOpen, onClose, companyName, branchName, run, item }: PayslipModalProps) {
+  const [format, setFormat] = useState<'A4' | 'THERMAL_80MM'>('A4');
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
+  if (!isOpen || !run || !item) return null;
+
+  const grossEarnings = item.baseSalary + item.earnedCommission + item.bonuses;
+  const totalDeductions = item.absenceDeduction + item.advanceOrLoanDeduction;
+
+  const handlePrint = () => {
+    if (typeof window === 'undefined') return;
+    document.body.classList.add('dharix-printing-labels');
+    const cleanup = () => {
+      document.body.classList.remove('dharix-printing-labels');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1200);
+    }, 80);
+  };
+
+  const renderPayslipContent = () => {
+    if (format === 'THERMAL_80MM') {
+      return (
+        <div
+          className="mx-auto bg-white text-black font-mono text-[11px] leading-snug p-3 border border-slate-300"
+          style={{ width: '80mm', maxWidth: '100%' }}
+        >
+          <div className="text-center border-b border-dashed border-black pb-2 mb-2">
+            <p className="font-black text-xs uppercase">{companyName}</p>
+            <p className="text-[10px]">{branchName}</p>
+            <p className="font-bold text-[11px] mt-1 tracking-wider">SALARY &amp; COMMISSION SLIP</p>
+            <p className="text-[10px]">Period: {run.periodMonth}</p>
+          </div>
+
+          <div className="space-y-0.5 border-b border-dashed border-black pb-2 mb-2 text-[10px]">
+            <div className="flex justify-between">
+              <span>Employee:</span>
+              <span className="font-bold">{item.staffName}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Status:</span>
+              <span className="font-bold">{run.status}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Attendance:</span>
+              <span>
+                P:{item.daysPresent} / H:{item.daysHalf} / A:{item.daysAbsent}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span>Pay Method:</span>
+              <span>{item.paymentMethod}</span>
+            </div>
+          </div>
+
+          <div className="space-y-1 border-b border-dashed border-black pb-2 mb-2">
+            <div className="flex justify-between">
+              <span>Base Salary</span>
+              <span>{fmtRs(item.baseSalary)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Net Commission</span>
+              <span>{fmtRs(item.earnedCommission)}</span>
+            </div>
+            {item.bonuses > 0 && (
+              <div className="flex justify-between">
+                <span>Bonuses / OT</span>
+                <span>{fmtRs(item.bonuses)}</span>
+              </div>
+            )}
+            {item.absenceDeduction > 0 && (
+              <div className="flex justify-between">
+                <span>Absence Deduct.</span>
+                <span>-{fmtRs(item.absenceDeduction)}</span>
+              </div>
+            )}
+            {item.advanceOrLoanDeduction > 0 && (
+              <div className="flex justify-between">
+                <span>Advance / Loan</span>
+                <span>-{fmtRs(item.advanceOrLoanDeduction)}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-between text-sm font-black pb-3 border-b border-dashed border-black">
+            <span>NET PAID</span>
+            <span>{fmtRs(item.netPayable)}</span>
+          </div>
+
+          <div className="pt-5 grid grid-cols-2 gap-3 text-[9px] text-center">
+            <div className="border-t border-black pt-1">Employer Sign</div>
+            <div className="border-t border-black pt-1">Employee Sign</div>
+          </div>
+          <p className="text-center text-[9px] mt-3">Generated by Dharix Retail ERP</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="bg-white text-slate-900 p-6 rounded-xl border border-slate-200 max-w-2xl mx-auto text-xs space-y-5">
+        <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4">
+          <div>
+            <h2 className="text-lg font-black uppercase tracking-tight">{companyName}</h2>
+            <p className="text-slate-600 text-xs">{branchName}</p>
+          </div>
+          <div className="text-right">
+            <span className="inline-block rounded bg-slate-900 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
+              Monthly Payslip
+            </span>
+            <p className="font-bold mt-1">Period: {run.periodMonth}</p>
+            <p className="text-[11px] text-slate-500">
+              Status: {run.status} {run.paidAt ? `· Paid ${new Date(run.paidAt).toLocaleDateString()}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-3.5 border border-slate-200">
+          <div className="space-y-1">
+            <p className="text-[10px] font-bold uppercase text-slate-500">Employee Details</p>
+            <p className="font-bold text-sm">{item.staffName}</p>
+            <p className="text-slate-600">{item.staffEmail}</p>
+          </div>
+          <div className="space-y-1 text-right">
+            <p className="text-[10px] font-bold uppercase text-slate-500">Attendance &amp; Payout</p>
+            <p>
+              Present: <strong>{item.daysPresent}d</strong> · Half: <strong>{item.daysHalf}d</strong> · Absent:{' '}
+              <strong>{item.daysAbsent}d</strong>
+            </p>
+            <p className="text-slate-600">
+              Method: <strong>{item.paymentMethod}</strong> {item.paymentRef ? `(${item.paymentRef})` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div className="rounded-lg border border-slate-200 overflow-hidden">
+            <div className="bg-emerald-50 px-3 py-2 font-bold text-emerald-900 border-b border-slate-200">
+              Earnings
+            </div>
+            <div className="p-3 space-y-2">
+              <div className="flex justify-between">
+                <span>Base Monthly Salary</span>
+                <span className="font-semibold">{fmtRs(item.baseSalary)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Net Sales Commissions</span>
+                <span className="font-semibold text-emerald-700">{fmtRs(item.earnedCommission)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Bonuses / Overtime</span>
+                <span className="font-semibold">{fmtRs(item.bonuses)}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-2 font-bold">
+                <span>Total Gross Earnings</span>
+                <span>{fmtRs(grossEarnings)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 overflow-hidden">
+            <div className="bg-rose-50 px-3 py-2 font-bold text-rose-900 border-b border-slate-200">
+              Deductions
+            </div>
+            <div className="p-3 space-y-2">
+              <div className="flex justify-between">
+                <span>Absence / Half-Day Deduction</span>
+                <span className="font-semibold text-rose-700">-{fmtRs(item.absenceDeduction)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Salary Advance / Loan</span>
+                <span className="font-semibold text-rose-700">-{fmtRs(item.advanceOrLoanDeduction)}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-2 font-bold mt-6">
+                <span>Total Deductions</span>
+                <span>-{fmtRs(totalDeductions)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between rounded-xl bg-slate-900 text-white px-5 py-3.5">
+          <div>
+            <p className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">Net Salary &amp; Commission Payable</p>
+            <p className="text-[11px] text-slate-400">Settled via {item.paymentMethod}</p>
+          </div>
+          <p className="text-xl font-black">{fmtRs(item.netPayable)}</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-12 pt-8 text-center text-[11px] text-slate-600">
+          <div className="border-t border-slate-400 pt-2">Authorized Signatory (Employer / Manager)</div>
+          <div className="border-t border-slate-400 pt-2">Employee Signature ({item.staffName})</div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        onClick={onClose}
+      >
+        <div
+          className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/30">
+            <div>
+              <h3 className="text-sm font-black text-foreground">Employee Payslip — {item.staffName}</h3>
+              <p className="text-[11px] text-muted-foreground">
+                Period {run.periodMonth} · Switch between A4 Formal Payslip &amp; 80mm Thermal Salary Slip
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-xl border border-border bg-background p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setFormat('A4')}
+                  className={`rounded-lg px-2.5 py-1 transition-colors ${
+                    format === 'A4' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  A4 Payslip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormat('THERMAL_80MM')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors ${
+                    format === 'THERMAL_80MM'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Receipt className="h-3 w-3" />
+                  <span>80mm Thermal</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary/90"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5 bg-muted/20">{renderPayslipContent()}</div>
+        </div>
+      </div>
+
+      {/* Isolated @media print Portal */}
+      {mounted &&
+        createPortal(
+          <div id="dharix-label-print-sheet" className="hidden print:block bg-white p-2">
+            {renderPayslipContent()}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}

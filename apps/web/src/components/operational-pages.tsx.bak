@@ -1,0 +1,97 @@
+﻿'use client';
+
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { EmptyState } from '@/components/feedback/empty-state';
+import { ErrorState } from '@/components/feedback/error-state';
+import { LoadingState } from '@/components/feedback/loading-state';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+import { StatusBadge } from '@/components/status-badge';
+import { api } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { resources } from '@/lib/resources';
+
+function CreateForm({ onDone }: { onDone: () => void }) {
+  const [name, setName] = useState('');
+  const [sku, setSku] = useState('');
+  const [price, setPrice] = useState('');
+  const mutation = useMutation({ mutationFn: async () => api.post('/products', { name, sku, costPrice: Number(price), salePrice: Number(price) }), onSuccess: onDone });
+  return <form onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }} className="mb-5 flex flex-wrap items-end gap-2 rounded-xl border border-border bg-muted/20 p-4">
+    <div className="flex-1 min-w-[160px]">
+      <label className="mb-1 block text-xs font-medium text-muted-foreground">Product name</label>
+      <input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Product name" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+    </div>
+    <div className="w-28">
+      <label className="mb-1 block text-xs font-medium text-muted-foreground">SKU</label>
+      <input required value={sku} onChange={(event) => setSku(event.target.value)} placeholder="SKU" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+    </div>
+    <div className="w-32">
+      <label className="mb-1 block text-xs font-medium text-muted-foreground">Price</label>
+      <input required type="number" min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="0.00" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+    </div>
+    <button disabled={mutation.isPending} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">{mutation.isPending ? 'Saving...' : 'Add product'}</button>
+    {mutation.isError ? <span className="basis-full text-xs text-destructive">Could not save this product.</span> : null}
+  </form>;
+}
+
+export function ProductsOperationalPage() {
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const query = useQuery({ queryKey: ['products', page], queryFn: () => resources.products(undefined, page) });
+  if (query.isLoading) return <PageContainer><LoadingState label="Loading products" /></PageContainer>;
+  if (query.isError) return <PageContainer><ErrorState description="Products could not be loaded. Select a workspace in Settings first." /></PageContainer>;
+  const products = query.data?.items ?? [];
+  return <PageContainer><PageHeader title="Products" description="Manage the catalog used by your business." eyebrow="Catalog" /><div className="mt-6"><CreateForm onDone={() => queryClient.invalidateQueries({ queryKey: ['products'] })} /><div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">{products.length ? <table className="min-w-full text-left text-sm"><thead className="bg-muted/40 text-muted-foreground"><tr>{['Product', 'SKU', 'Category', 'Price', 'Status', ''].map((label) => <th key={label} className="px-4 py-3 font-medium">{label}</th>)}</tr></thead><tbody className="divide-y divide-border">{products.map((product) => <tr key={product.id} className="transition-colors hover:bg-muted/30"><td className="px-4 py-3 font-medium"><Link href={`/products/${product.id}`} className="hover:underline">{product.name}</Link></td><td className="px-4 py-3 text-muted-foreground">{product.sku}</td><td className="px-4 py-3 text-muted-foreground">{product.category?.name ?? 'Uncategorized'}</td><td className="px-4 py-3">{product.salePrice}</td><td className="px-4 py-3"><StatusBadge tone={product.isActive ? 'success' : 'default'}>{product.isActive ? 'Active' : 'Archived'}</StatusBadge></td><td className="px-4 py-3"><button onClick={() => window.confirm('Archive this product?') && api.delete(`/products/${product.id}`).then(() => queryClient.invalidateQueries({ queryKey: ['products'] }))} className="text-xs font-medium text-destructive hover:underline">Archive</button></td></tr>)}</tbody></table> : <div className="px-4 py-10 text-center"><EmptyState title="No products yet" description="Add your first product to start building your catalog." /></div>}</div><Pager page={query.data?.page ?? 1} totalPages={query.data?.totalPages ?? 1} onChange={setPage} /></div></PageContainer>;
+}
+
+export function CustomersOperationalPage() {
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const query = useQuery({ queryKey: ['customers', page], queryFn: () => resources.customers(undefined, page) });
+  if (query.isLoading) return <PageContainer><LoadingState label="Loading customers" /></PageContainer>;
+  if (query.isError) return <PageContainer><ErrorState description="Customers could not be loaded. Select a workspace in Settings first." /></PageContainer>;
+  const customers = query.data?.items ?? [];
+  return <PageContainer><PageHeader title="Customers" description="Manage customer accounts and ledger-ready balances." eyebrow="Accounts" /><div className="mt-6"><CreateForm kind="customer" onDone={() => queryClient.invalidateQueries({ queryKey: ['customers'] })} /><div className="grid gap-3">{customers.length ? customers.map((customer) => <article key={customer.id} className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"><div><Link href={`/customers/${customer.id}`} className="font-medium hover:underline">{customer.name}</Link><p className="text-sm text-muted-foreground">{customer.phone ?? customer.email ?? 'No contact details'}</p></div><div className="flex items-center gap-3"><p className="font-medium">Outstanding: {customer.outstandingBalance}</p><button onClick={() => window.confirm('Archive this customer?') && api.delete(`/customers/${customer.id}`).then(() => queryClient.invalidateQueries({ queryKey: ['customers'] }))} className="text-xs text-destructive hover:underline">Archive</button></div></article>) : <p className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground">No customers yet.</p>}</div><Pager page={query.data?.page ?? 1} totalPages={query.data?.totalPages ?? 1} onChange={setPage} /></div></PageContainer>;
+}
+
+function Pager({ page, totalPages, onChange }: { page: number; totalPages: number; onChange: (page: number) => void }) {
+  return <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground"><span>Page {page} of {Math.max(1, totalPages)}</span><div className="flex gap-2"><button disabled={page <= 1} onClick={() => onChange(page - 1)} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed">Previous</button><button disabled={page >= totalPages} onClick={() => onChange(page + 1)} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed">Next</button></div></div>;
+}
+
+export function CustomerLedgerPage({ customerId }: { customerId: string }) {
+  const queryClient = useQueryClient();
+  const query = useQuery({ queryKey: ['customer-ledger', customerId], queryFn: () => api.get(`/customers/${customerId}`).then((response) => response.data) });
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const ledgerQuery = useQuery({ queryKey: ['customer-ledger-entries', customerId, ledgerPage], queryFn: () => resources.ledger(customerId, ledgerPage) });
+  type CustomerFormValues = { name: string; phone?: string; email?: string; address?: string };
+  const customerForm = useForm<CustomerFormValues>({ resolver: zodResolver(z.object({ name: z.string().min(2), phone: z.string().optional(), email: z.string().email().optional().or(z.literal('')), address: z.string().optional() })) });
+  const customerMutation = useMutation({ mutationFn: (values: { name: string; phone?: string; email?: string; address?: string }) => api.patch(`/customers/${customerId}`, values), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['customer-ledger', customerId] }); queryClient.invalidateQueries({ queryKey: ['customers'] }); } });
+  type LedgerFormValues = { type: 'payment' | 'credit' | 'adjustment'; amount: number; notes?: string };
+  const ledgerForm = useForm<LedgerFormValues>({ resolver: zodResolver(z.object({ type: z.enum(['payment', 'credit', 'adjustment']), amount: z.coerce.number().positive(), notes: z.string().optional() })) });
+  const ledgerMutation = useMutation({ mutationFn: (values: { type: string; amount: number; notes?: string }) => api.post('/customers/ledger', { ...values, customerId }), onSuccess: () => { ledgerForm.reset(); queryClient.invalidateQueries({ queryKey: ['customer-ledger', customerId] }); queryClient.invalidateQueries({ queryKey: ['customers'] }); } });
+  if (query.isLoading) return <PageContainer><LoadingState label="Loading customer ledger" /></PageContainer>;
+  if (query.isError || !query.data) return <PageContainer><ErrorState description="This customer record could not be loaded." /></PageContainer>;
+  if (!customerForm.getValues('name')) customerForm.reset({ name: query.data.name, phone: query.data.phone ?? '', email: query.data.email ?? '', address: query.data.address ?? '' });
+  return <PageContainer><PageHeader title={query.data.name} description="Customer profile and traceable ledger history." eyebrow="Customer detail" /><section className="mt-6 rounded-xl border border-border bg-card p-5 shadow-sm"><p className="text-sm text-muted-foreground">Current balance</p><p className="mt-1 text-2xl font-semibold">{query.data.outstandingBalance}</p><form onSubmit={customerForm.handleSubmit((values) => customerMutation.mutate(values))} className="mt-5 grid gap-2 border-t border-border pt-5 sm:grid-cols-2">{(['name', 'phone', 'email', 'address'] as const).map((field) => <label key={field} className="text-sm font-medium">{field}<input {...customerForm.register(field)} className="mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2" /></label>)}<button disabled={customerMutation.isPending} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">{customerMutation.isPending ? 'Saving...' : 'Save customer'}</button></form><form onSubmit={ledgerForm.handleSubmit((values) => ledgerMutation.mutate(values))} className="mt-5 flex flex-wrap gap-2 border-t border-border pt-5"><select {...ledgerForm.register('type')} className="rounded-lg border border-border bg-background px-3 py-2 text-sm"><option value="payment">Payment received</option><option value="credit">Credit</option><option value="adjustment">Adjustment</option></select><input {...ledgerForm.register('amount')} type="number" min="0.01" step="0.01" placeholder="Amount" className="w-32 rounded-lg border border-border bg-background px-3 py-2 text-sm" /><input {...ledgerForm.register('notes')} placeholder="Note" className="min-w-48 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm" /><button disabled={ledgerMutation.isPending} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">{ledgerMutation.isPending ? 'Saving...' : 'Record entry'}</button></form><div className="mt-5 divide-y divide-border">{(ledgerQuery.data?.items ?? []).length ? ledgerQuery.data?.items.map((entry) => <div key={entry.id} className="flex items-center justify-between gap-3 py-3 text-sm"><div><p className="font-medium">{entry.type}</p><p className="text-muted-foreground">{entry.notes ?? new Date(entry.createdAt).toLocaleDateString()}</p></div><span>{entry.amount}</span></div>) : <p className="py-5 text-sm text-muted-foreground">No ledger entries yet.</p>}</div><Pager page={ledgerQuery.data?.page ?? 1} totalPages={ledgerQuery.data?.totalPages ?? 1} onChange={setLedgerPage} /></section></PageContainer>;
+}
+
+export function InventoryOperationalPage() {
+  const queryClient = useQueryClient();
+  const query = useQuery({ queryKey: ['inventory'], queryFn: resources.inventory });
+  const [movementPage, setMovementPage] = useState(1);
+  const [productId, setProductId] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [type, setType] = useState<'INCREASE' | 'DECREASE'>('INCREASE');
+  const movements = useQuery({ queryKey: ['inventory-movements', movementPage], queryFn: () => resources.movements(movementPage) });
+  const mutation = useMutation({ mutationFn: () => api.post('/inventory/movements', { productId, type, quantity: Number(quantity), reason: 'Manual adjustment' }), onSuccess: () => { setQuantity(''); queryClient.invalidateQueries({ queryKey: ['inventory'] }); queryClient.invalidateQueries({ queryKey: ['inventory-movements'] }); } });
+  if (query.isLoading) return <PageContainer><LoadingState label="Loading inventory" /></PageContainer>;
+  if (query.isError) return <PageContainer><ErrorState description="Inventory could not be loaded. Select a workspace in Settings first." /></PageContainer>;
+  const inventory = query.data ?? [];
+  return <PageContainer><PageHeader title="Inventory" description="Review stock and record traceable adjustments." eyebrow="Operations" /><div className="mt-6"><form onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }} className="mb-5 flex flex-wrap gap-2 rounded-lg border border-border bg-muted/20 p-3"><select required value={productId} onChange={(event) => setProductId(event.target.value)} className="min-w-56 rounded-lg border border-border bg-background px-3 py-2 text-sm"><option value="">Select product</option>{inventory.map((item) => <option key={item.product.id} value={item.product.id}>{item.product.name}</option>)}</select><select value={type} onChange={(event) => setType(event.target.value as 'INCREASE' | 'DECREASE')} className="rounded-lg border border-border bg-background px-3 py-2 text-sm"><option value="INCREASE">Add stock</option><option value="DECREASE">Remove stock</option></select><input required type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity" className="w-32 rounded-lg border border-border bg-background px-3 py-2 text-sm" /><button disabled={mutation.isPending} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Adjust stock</button></form><div className="grid gap-3">{inventory.length ? inventory.map((item) => <article key={item.id} className="flex items-center justify-between rounded-xl border border-border bg-card p-4 shadow-sm"><div><p className="font-medium">{item.product.name}</p><p className="text-sm text-muted-foreground">{item.product.sku} Â· {item.product.unit}</p></div><p className="font-semibold">{item.onHand} available</p></article>) : <p className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground">No inventory records yet.</p>}</div><section className="mt-8 rounded-xl border border-border bg-card p-4 shadow-sm"><h2 className="font-medium">Movement history</h2><div className="mt-3 divide-y divide-border">{(movements.data?.items ?? []).map((movement) => <div key={movement.id} className="flex justify-between py-2 text-sm"><span>{movement.inventory.product.name} Â· {movement.type}</span><span>{movement.quantity} Â· {new Date(movement.createdAt).toLocaleDateString()}</span></div>)}</div><Pager page={movements.data?.page ?? 1} totalPages={movements.data?.totalPages ?? 1} onChange={setMovementPage} /></section></div></PageContainer>;
+}
+

@@ -1,13 +1,16 @@
-import type { Metadata } from "next";
-import { Inter } from "next/font/google";
-import { Providers } from "./providers";
-import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"] });
+import type { Metadata, Viewport } from 'next';
+import { Providers } from './providers';
+import { ServiceWorkerRegistrar } from './service-worker-registrar';
+import './globals.css';
 
 export const metadata: Metadata = {
-  title: "Dharix - Business Operating System",
-  description: "SaaS Business Operating System for Pakistani businesses",
+  title: 'Dharix — Retail ERP',
+  description: 'Dharix Retail ERP & Point of Sale platform for Pakistani retail stores and multi-branch chains',
+  manifest: '/manifest.json',
+};
+
+export const viewport: Viewport = {
+  themeColor: '#2563eb',
 };
 
 export default function RootLayout({
@@ -17,8 +20,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={inter.className}>
+      <body className="font-sans antialiased" suppressHydrationWarning>
         <Providers>{children}</Providers>
+        <ServiceWorkerRegistrar />
       </body>
     </html>
   );

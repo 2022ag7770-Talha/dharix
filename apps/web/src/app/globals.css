@@ -4,52 +4,276 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-    --primary: 142 76% 36%;
-    --primary-foreground: 355.7 100% 97.3%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 142 76% 36%;
-    --radius: 0.5rem;
+    /* Canonical Dharix Brand Palette (Synced with Landing Page /) */
+    --brand-navy: #0B1E3B;
+    --brand-blue: #1D4ED8;
+    --brand-gradient: linear-gradient(135deg, #0B1E3B 0%, #1D4ED8 100%);
+    --brand-tint-bg: #EFF6FF;
+
+    /* Canonical Semantic Status Tokens */
+    --status-success: #059669;
+    --status-success-bg: #ECFDF5;
+    --status-success-dot: #10B981;
+    --status-warning: #D97706;
+    --status-warning-bg: #FFFBEB;
+    --status-danger: #DC2626;
+    --status-danger-bg: #FEF2F2;
+    --status-info: #1D4ED8;
+    --status-info-bg: #EFF6FF;
+
+    /* Light Mode Neutral Surfaces & High-Contrast Typography (WCAG AA+) */
+    --background: 210 40% 98%;       /* #F8FAFC */
+    --foreground: 222 47% 11%;       /* #0F172A */
+    --surface: 0 0% 100%;            /* #FFFFFF */
+    --surface-muted: 210 40% 96%;    /* #F1F5F9 */
+    --surface-raised: 0 0% 100%;
+    --card: 0 0% 100%;               /* #FFFFFF */
+    --card-foreground: 222 47% 11%;  /* #0F172A */
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: var(--store-primary-hsl, 216 69% 14%);          /* #0B1E3B */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 100% 97%;       /* #EFF6FF */
+    --secondary-foreground: 224 76% 48%; /* #1D4ED8 */
+    --muted: 210 40% 96%;            /* #F1F5F9 */
+    --muted-foreground: 215 19% 35%; /* #475569 */
+    --accent: 214 100% 97%;          /* #EFF6FF */
+    --accent-foreground: 216 69% 14%;
+    --destructive: 0 72% 51%;        /* #DC2626 */
+    --destructive-foreground: 0 0% 100%;
+    --success: 161 94% 30%;          /* #059669 */
+    --success-foreground: 0 0% 100%;
+    --warning: 32 95% 44%;           /* #D97706 */
+    --warning-foreground: 0 0% 100%;
+    --info: 224 76% 48%;             /* #1D4ED8 */
+    --info-foreground: 0 0% 100%;
+    --border: 214 32% 91%;           /* #E2E8F0 */
+    --input: 213 27% 84%;            /* #CBD5E1 */
+    --ring: var(--store-ring-hsl, 224 76% 48%);             /* #1D4ED8 */
+
+    /* White-Label Store Theme Defaults (Overridden dynamically inside custom-themed stores) */
+    --store-primary: #0B1E3B;
+    --store-primary-hover: #08152b;
+    --store-accent: #059669;
+    --store-badge-bg: #EFF6FF;
+    --radius: 0.75rem;
+    --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+    --shadow-md: 0 8px 24px -12px rgb(15 23 42 / 0.16);
   }
 
   .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --primary: 142 76% 36%;
-    --primary-foreground: 355.7 100% 97.3%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 142 76% 36%;
+    --brand-tint-bg: #172554;
+    --background: 222 84% 5%;        /* #020617 */
+    --foreground: 210 40% 98%;       /* #F8FAFC */
+    --surface: 222 47% 11%;          /* #0F172A */
+    --surface-muted: 217 33% 17%;    /* #1E293B */
+    --surface-raised: 217 33% 17%;
+    --card: 222 47% 11%;             /* #0F172A */
+    --card-foreground: 210 40% 98%;  /* #F8FAFC */
+    --popover: 222 47% 11%;
+    --popover-foreground: 210 40% 98%;
+    --primary: var(--store-primary-dark-hsl, 217 91% 60%);     /* #3B82F6 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 217 33% 17%;
+    --secondary-foreground: 213 94% 78%;
+    --muted: 217 33% 17%;            /* #1E293B */
+    --muted-foreground: 213 27% 84%; /* #CBD5E1 */
+    --accent: 222 47% 18%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 160 84% 45%;
+    --success-foreground: 160 60% 10%;
+    --warning: 38 92% 55%;
+    --warning-foreground: 38 60% 10%;
+    --info: 217 91% 60%;
+    --info-foreground: 0 0% 100%;
+    --border: 217 33% 17%;           /* #1E293B */
+    --input: 215 25% 27%;            /* #334155 */
+    --ring: var(--store-primary-dark-hsl, 217 91% 60%);
+    --shadow-sm: 0 1px 2px 0 rgb(2 6 23 / 0.35);
+    --shadow-md: 0 12px 28px -14px rgb(2 6 23 / 0.7);
   }
 }
 
 @layer base {
   * {
     @apply border-border;
+    box-sizing: border-box;
   }
+
+  html {
+    @apply scroll-smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+    max-width: 100%;
+    width: 100%;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased text-sm leading-relaxed;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    transition: background-color 0.2s ease, color 0.2s ease;
+    overflow-x: hidden;
+    max-width: 100%;
+    width: 100%;
+    position: relative;
+  }
+
+  ::selection {
+    @apply bg-accent text-accent-foreground;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply tracking-tight;
+  }
+
+  table {
+    border-collapse: collapse;
+  }
+
+  table th,
+  table td {
+    vertical-align: middle;
+  }
+}
+
+@layer components {
+  .dharix-tab-track {
+    @apply inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 dark:border-slate-800 dark:bg-slate-900/80;
+  }
+
+  .dharix-tab-active {
+    @apply rounded-lg bg-white px-3.5 py-1.5 text-sm font-semibold text-[#0B1E3B] shadow-sm transition-all dark:bg-slate-800 dark:text-white;
+  }
+
+  .dharix-tab-idle {
+    @apply rounded-lg px-3.5 py-1.5 text-sm font-medium text-slate-600 transition-all hover:text-slate-900 dark:text-slate-300 dark:hover:text-white;
+  }
+
+  .dharix-brand-gradient {
+    background-image: var(--brand-gradient);
+  }
+}
+
+@keyframes sparkBeam {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  4% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+.animate-spark-beam {
+  animation: sparkBeam 4.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes sparkDivider {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.animate-spark-divider {
+  animation: sparkDivider 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite 1.5s;
+}
+
+@media print {
+  .receipt-paper {
+    border: 0;
+    box-shadow: none;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .receipt-paper,
+  .receipt-paper * {
+    visibility: visible;
+  }
+
+  .receipt-paper {
+    position: absolute;
+    left: 0;
+    top: 0;
+    margin: 0 auto;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .print\:hidden {
+    display: none !important;
+  }
+
+  /* Isolated Barcode Label & Shelf Tag Print Mode — never interferes with .receipt-paper */
+  body.dharix-printing-labels * {
+    visibility: hidden !important;
+  }
+
+  body.dharix-printing-labels #dharix-label-print-sheet,
+  body.dharix-printing-labels #dharix-label-print-sheet * {
+    visibility: visible !important;
+  }
+
+  body.dharix-printing-labels #dharix-label-print-sheet {
+    display: block !important;
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.dharix-printing-labels .dharix-thermal-label-page {
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.dharix-printing-labels .dharix-thermal-label-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  body.dharix-printing-labels .dharix-a4-sheet-page {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  body.dharix-printing-labels .dharix-a4-sheet-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
 }

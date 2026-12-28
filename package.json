@@ -11,20 +11,22 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
+    "format": "prettier --write \"apps/**/*.{js,cjs,ts,tsx,json,md}\" \"packages/**/*.{js,cjs,ts,tsx,json,md}\" \"docs/**/*.md\" \"*.{js,cjs,ts,tsx,json,md}\"",
+    "format:check": "prettier --check \"apps/**/*.{js,cjs,ts,tsx,json,md}\" \"packages/**/*.{js,cjs,ts,tsx,json,md}\" \"docs/**/*.md\" \"*.{js,cjs,ts,tsx,json,md}\"",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "db:generate": "pnpm --filter backend prisma generate",
-    "db:push": "pnpm --filter backend prisma db push",
-    "db:migrate": "pnpm --filter backend prisma migrate dev",
-    "db:seed": "pnpm --filter backend prisma db seed",
-    "db:studio": "pnpm --filter backend prisma studio"
+    "db:generate": "pnpm --filter @dharx/database prisma:generate",
+    "db:validate": "pnpm --filter @dharx/database prisma:validate",
+    "db:push": "pnpm --filter @dharx/database prisma:db-push",
+    "seed": "node packages/database/prisma/seed-demo.js"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@typescript-eslint/eslint-plugin": "^6.19.0",
     "@typescript-eslint/parser": "^6.19.0",
+    "eslint-config-prettier": "^9.1.0",
     "eslint": "^8.56.0",
+    "eslint-plugin-import": "^2.29.1",
     "prettier": "^3.2.4",
     "turbo": "^1.11.0",
     "typescript": "^5.3.0"
