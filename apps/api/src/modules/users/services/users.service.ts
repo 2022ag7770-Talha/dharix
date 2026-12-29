@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { DEFAULT_SYSTEM_ROLES } from '../../../common/constants/app.constants';
-import { PLAN_TIER_CONFIG, type PlanTierKey } from '../../../common/constants/plan-tiers';
+import { resolveEffectiveCompanySubscription, type PlanTierKey } from '../../../common/constants/plan-tiers';
 import { isMasterSuperAdminEmail } from '../../../common/security/security.utils';
 import { AppPrismaService } from '../../../common/services/prisma.service';
 import { HashService } from '../../auth/services/hash.service';
@@ -64,6 +64,8 @@ export class UsersService {
       const count = await this.prisma.businessMembership.count({ where: { businessId, isActive: true } });
       return {
         planTier: 'BASIC' as PlanTierKey,
+        planName: 'Basic Retail',
+        isCustom: false,
         maxUsersPerStore: 2,
         activeSeats: count,
         isSeatLimitReached: count >= 2,
@@ -73,8 +75,8 @@ export class UsersService {
     }
 
     const targetStore = (storeId ? company.stores.find((s) => s.id === storeId) : null) ?? company.stores[0] ?? null;
-    const tierCfg = PLAN_TIER_CONFIG[company.planTier as PlanTierKey];
-    const maxUsersPerStore = company.maxUsersPerStore === undefined ? (tierCfg?.maxUsersPerStore ?? null) : company.maxUsersPerStore;
+    const effective = resolveEffectiveCompanySubscription(company);
+    const maxUsersPerStore = effective.maxUsersPerStore;
 
     const activeSeats =
       typeof this.prisma.storeUser?.count === 'function'
@@ -92,7 +94,9 @@ export class UsersService {
           });
 
     return {
-      planTier: company.planTier as PlanTierKey,
+      planTier: effective.planTier,
+      planName: effective.planName,
+      isCustom: effective.isCustom,
       maxUsersPerStore,
       activeSeats,
       isSeatLimitReached: maxUsersPerStore !== null && activeSeats >= maxUsersPerStore,
@@ -211,7 +215,7 @@ export class UsersService {
 
     if (seatUsage.isSeatLimitReached) {
       throw new ForbiddenException(
-        `Seat limit reached (${seatUsage.activeSeats}/${seatUsage.maxUsersPerStore} users per store on ${seatUsage.planTier} plan). Upgrade your plan to add more staff.`,
+        `Seat limit reached (${seatUsage.activeSeats}/${seatUsage.maxUsersPerStore} users per store on ${seatUsage.planName}). Upgrade your plan to add more staff.`,
       );
     }
 

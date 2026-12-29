@@ -139,14 +139,102 @@ export const PLAN_TIER_CONFIG: Record<PlanTierKey, PlanTierDefinition> = {
   },
 };
 
-export function isCompanyTrialExpired(company?: {
+export const CUSTOM_FEATURE_FLAG_KEYS = [
+  'multiBranch',
+  'fbrPos',
+  'advancedReports',
+  'managerPin',
+  'serialTracking',
+  'expressRegister',
+] as const;
+
+export type CustomFeatureFlagKey = (typeof CUSTOM_FEATURE_FLAG_KEYS)[number];
+export type CustomFeatureFlags = Record<CustomFeatureFlagKey, boolean>;
+
+export function getDefaultCustomFeatureFlags(tier: PlanTierKey): CustomFeatureFlags {
+  const isSimple = tier === 'SIMPLE_SHOP';
+  const isMulti = tier === 'PRO' || tier === 'ENTERPRISE';
+  const isFullPaid = tier === 'BASIC' || tier === 'PRO' || tier === 'ENTERPRISE';
+  return {
+    multiBranch: isMulti,
+    fbrPos: isFullPaid,
+    advancedReports: isFullPaid,
+    managerPin: true,
+    serialTracking: !isSimple,
+    expressRegister: isSimple,
+  };
+}
+
+export function normalizeCustomFeatureFlags(
+  raw: unknown,
+  fallbackTier: PlanTierKey,
+  baseFlags?: Partial<CustomFeatureFlags>,
+): CustomFeatureFlags {
+  const defaults = { ...getDefaultCustomFeatureFlags(fallbackTier), ...(baseFlags ?? {}) };
+  if (!raw || typeof raw !== 'object') {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const pickBool = (primary: string, alias: string | undefined, fallback: boolean) => {
+    if (typeof obj[primary] === 'boolean') return obj[primary] as boolean;
+    if (alias && typeof obj[alias] === 'boolean') return obj[alias] as boolean;
+    return fallback;
+  };
+  return {
+    multiBranch: pickBool('multiBranch', 'allowMultiBranch', defaults.multiBranch),
+    fbrPos: pickBool('fbrPos', 'allowFbrIntegration', defaults.fbrPos),
+    advancedReports: pickBool('advancedReports', 'allowDataExport', defaults.advancedReports),
+    managerPin: pickBool('managerPin', undefined, defaults.managerPin),
+    serialTracking: pickBool('serialTracking', 'allowImeiTracking', defaults.serialTracking),
+    expressRegister: pickBool('expressRegister', 'simpleRegisterMode', defaults.expressRegister),
+  };
+}
+
+export interface CompanySubscriptionLike {
   planTier?: string | null;
   subscriptionStatus?: string | null;
   trialEndsAt?: Date | string | null;
+  subscriptionExpiresAt?: Date | string | null;
   currentPeriodEndsAt?: Date | string | null;
   gracePeriodActive?: boolean | null;
   gracePeriodEndsAt?: Date | string | null;
-} | null): boolean {
+  maxStores?: number | null;
+  maxUsersPerStore?: number | null;
+  isCustom?: boolean | null;
+  customPlanName?: string | null;
+  customPricePkr?: unknown;
+  customMaxStores?: number | null;
+  customMaxUsersPerStore?: number | null;
+  customFeatureFlags?: unknown;
+  customBillingNotes?: string | null;
+  customExpiresAt?: Date | string | null;
+}
+
+export interface BasePlanConfigLike {
+  name?: string | null;
+  displayName?: string | null;
+  pricePkr?: unknown;
+  monthlyPricePkr?: unknown;
+  maxStores?: number | null;
+  maxUsersPerStore?: number | null;
+  featureFlags?: unknown;
+}
+
+export interface EffectiveCompanySubscription {
+  planTier: PlanTierKey;
+  planName: string;
+  isCustom: boolean;
+  customPlanName: string | null;
+  monthlyPricePkr: number;
+  maxStores: number | null; // null = unlimited
+  maxUsersPerStore: number | null; // null = unlimited
+  featureFlags: CustomFeatureFlags;
+  customBillingNotes: string | null;
+  expiresAt: Date | null;
+  isExpired: boolean;
+}
+
+export function isCompanyTrialExpired(company?: CompanySubscriptionLike | null): boolean {
   if (!company) return false;
   // Active 24-hour temporary grace unlock while payment proof is under review
   if (
@@ -156,9 +244,82 @@ export function isCompanyTrialExpired(company?: {
   ) {
     return false;
   }
+  if (company.isCustom) {
+    if (company.customExpiresAt) {
+      return Date.now() > new Date(company.customExpiresAt).getTime();
+    }
+    return company.subscriptionStatus === 'EXPIRED';
+  }
   if (company.subscriptionStatus === 'EXPIRED') return true;
   if (company.planTier === 'TRIAL' && company.trialEndsAt) {
     return Date.now() > new Date(company.trialEndsAt).getTime();
   }
   return false;
+}
+
+export function resolveEffectiveCompanySubscription(
+  company?: CompanySubscriptionLike | null,
+  basePlan?: BasePlanConfigLike | null,
+): EffectiveCompanySubscription {
+  const rawTier = String(company?.planTier || 'BASIC').toUpperCase() as PlanTierKey;
+  const planTier: PlanTierKey = PLAN_TIER_CONFIG[rawTier] ? rawTier : 'BASIC';
+  const fallback = PLAN_TIER_CONFIG[planTier];
+  const isCustom = Boolean(company?.isCustom);
+
+  const baseMonthlyPrice = Number(
+    basePlan?.monthlyPricePkr ?? basePlan?.pricePkr ?? fallback.monthlyPricePkr,
+  );
+  const baseFlags = normalizeCustomFeatureFlags(basePlan?.featureFlags, planTier);
+
+  const customPriceNum =
+    company?.customPricePkr !== null && company?.customPricePkr !== undefined
+      ? Number(company.customPricePkr)
+      : null;
+
+  const monthlyPricePkr =
+    isCustom && customPriceNum !== null && Number.isFinite(customPriceNum)
+      ? customPriceNum
+      : baseMonthlyPrice;
+
+  const maxStores = isCustom
+    ? (company?.customMaxStores ?? null)
+    : company?.maxStores !== undefined
+      ? company.maxStores
+      : (basePlan?.maxStores ?? fallback.maxStores);
+
+  const maxUsersPerStore = isCustom
+    ? (company?.customMaxUsersPerStore ?? null)
+    : company?.maxUsersPerStore !== undefined
+      ? company.maxUsersPerStore
+      : (basePlan?.maxUsersPerStore ?? fallback.maxUsersPerStore);
+
+  const featureFlags = isCustom
+    ? normalizeCustomFeatureFlags(company?.customFeatureFlags, planTier, baseFlags)
+    : baseFlags;
+
+  const customPlanName = company?.customPlanName?.trim() || null;
+  const planName =
+    isCustom && customPlanName
+      ? customPlanName
+      : basePlan?.displayName || basePlan?.name || fallback.displayName;
+
+  const rawExpires = isCustom
+    ? (company?.customExpiresAt ?? company?.currentPeriodEndsAt ?? company?.subscriptionExpiresAt ?? null)
+    : planTier === 'TRIAL'
+      ? (company?.trialEndsAt ?? null)
+      : (company?.currentPeriodEndsAt ?? company?.subscriptionExpiresAt ?? null);
+
+  return {
+    planTier,
+    planName,
+    isCustom,
+    customPlanName,
+    monthlyPricePkr,
+    maxStores,
+    maxUsersPerStore,
+    featureFlags,
+    customBillingNotes: company?.customBillingNotes ?? null,
+    expiresAt: rawExpires ? new Date(rawExpires) : null,
+    isExpired: isCompanyTrialExpired(company),
+  };
 }

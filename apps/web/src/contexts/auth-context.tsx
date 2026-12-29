@@ -24,6 +24,19 @@ export interface CompanyInfo {
   id: string;
   name: string;
   planTier: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+  planName?: string;
+  isCustom?: boolean;
+  customPlanName?: string | null;
+  customPricePkr?: number | null;
+  customExpiresAt?: string | null;
+  featureFlags?: {
+    multiBranch: boolean;
+    fbrPos: boolean;
+    advancedReports: boolean;
+    managerPin: boolean;
+    serialTracking: boolean;
+    expressRegister: boolean;
+  };
   subscriptionStatus: 'TRIALING' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
   trialEndsAt: string;
   maxStores: number | null;

@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
-import { isCompanyTrialExpired } from '../constants/plan-tiers';
+import { isCompanyTrialExpired, resolveEffectiveCompanySubscription } from '../constants/plan-tiers';
 import { AppPrismaService } from '../services/prisma.service';
 
 const BILLING_EXEMPT_PREFIXES = ['/api/subscriptions', '/api/v1/subscriptions', '/api/plans', '/api/v1/plans', '/api/auth', '/api/v1/auth', '/api/health', '/api/v1/health', '/api/sync', '/api/v1/sync'];
@@ -160,7 +160,9 @@ export class TenantMembershipGuard implements CanActivate {
           {
             statusCode: HttpStatus.PAYMENT_REQUIRED,
             code: 'TRIAL_EXPIRED',
-            message: 'Your 3-day free trial has ended — choose a plan to continue',
+            message: company.isCustom
+              ? 'Your custom subscription has expired — contact Dharix billing to renew'
+              : 'Your 3-day free trial has ended — choose a plan to continue',
           },
           HttpStatus.PAYMENT_REQUIRED,
         );
@@ -183,6 +185,7 @@ export class TenantMembershipGuard implements CanActivate {
       }
 
       request.company = company;
+      request.effectiveSubscription = resolveEffectiveCompanySubscription(company);
       request.store = activeStore;
       request.storeUser = storeUser;
       request.activeCompanyId = company.id;

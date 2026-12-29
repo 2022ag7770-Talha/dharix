@@ -1079,18 +1079,88 @@ export type PlatformPlanConfigRecord = {
   isActive: boolean;
 };
 
+export type CustomFeatureFlags = {
+  multiBranch: boolean;
+  fbrPos: boolean;
+  advancedReports: boolean;
+  managerPin: boolean;
+  serialTracking: boolean;
+  expressRegister: boolean;
+};
+
+export type UpsertCustomSubscriptionPayload = {
+  isCustom: boolean;
+  customPlanName?: string | null;
+  customPricePkr?: number | null;
+  customMaxStores?: number | null;
+  customMaxUsersPerStore?: number | null;
+  customFeatureFlags?: CustomFeatureFlags | null;
+  customBillingNotes?: string | null;
+  customExpiresAt?: string | null;
+};
+
+export type TenantCustomSubscriptionResponse = {
+  tenantId: string;
+  businessId?: string | null;
+  companyName: string;
+  owner: { id: string; name: string; email: string };
+  basePlan: {
+    tier: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+    name: string;
+    monthlyPricePkr: number;
+    maxStores: number | null;
+    maxUsersPerStore: number | null;
+    featureFlags: CustomFeatureFlags;
+  };
+  customOverride: {
+    isCustom: boolean;
+    customPlanName: string | null;
+    customPricePkr: number | null;
+    customMaxStores: number | null;
+    customMaxUsersPerStore: number | null;
+    customFeatureFlags: CustomFeatureFlags;
+    customBillingNotes: string | null;
+    customExpiresAt: string | null;
+  };
+  effective: {
+    planTier: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+    planName: string;
+    isCustom: boolean;
+    customPlanName: string | null;
+    monthlyPricePkr: number;
+    maxStores: number | null;
+    maxUsersPerStore: number | null;
+    featureFlags: CustomFeatureFlags;
+    customBillingNotes: string | null;
+    expiresAt: string | null;
+    isExpired: boolean;
+  };
+  subscriptionStatus: string;
+  activeStoresCount: number;
+};
+
 export type SuperAdminCompanyRow = {
   id: string;
   businessId?: string | null;
   name: string;
   owner: { id: string; name: string; email: string };
   planTier: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+  planName?: string;
   subscriptionStatus: 'TRIALING' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED' | string;
   trialEndsAt: string;
   subscriptionExpiresAt?: string | null;
   suspendedReason?: string | null;
   maxStores: number | null;
   maxUsersPerStore: number | null;
+  isCustom?: boolean;
+  customPlanName?: string | null;
+  customPricePkr?: number | null;
+  customMaxStores?: number | null;
+  customMaxUsersPerStore?: number | null;
+  customFeatureFlags?: CustomFeatureFlags;
+  customBillingNotes?: string | null;
+  customExpiresAt?: string | null;
+  effectiveMonthlyPricePkr?: number;
   activeStoresCount: number;
   staffSeatsUsed: number;
   createdAt: string;
@@ -2010,6 +2080,18 @@ export const resources = {
     companyId: string,
     data: { maxStores?: number | null; maxUsersPerStore?: number | null },
   ) => api.patch(`/super-admin/companies/${companyId}/limits`, data).then((res) => res.data),
+  superAdminGetTenantSubscription: (tenantId: string) =>
+    api
+      .get<TenantCustomSubscriptionResponse>(`/super-admin/tenants/${tenantId}/subscription`)
+      .then((res) => res.data),
+  superAdminSaveCustomSubscription: (tenantId: string, data: UpsertCustomSubscriptionPayload) =>
+    api
+      .put<TenantCustomSubscriptionResponse>(`/super-admin/tenants/${tenantId}/subscription/custom`, data)
+      .then((res) => res.data),
+  superAdminRevertCustomSubscription: (tenantId: string) =>
+    api
+      .delete<TenantCustomSubscriptionResponse>(`/super-admin/tenants/${tenantId}/subscription/custom`)
+      .then((res) => res.data),
   superAdminUpdateCompanyStatus: (
     companyId: string,
     data: { status: 'ACTIVE' | 'TRIALING' | 'EXPIRED' | 'SUSPENDED'; reason?: string },

@@ -6,7 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { isCompanyTrialExpired, PLAN_TIER_CONFIG, type PlanTierKey } from '../../../common/constants/plan-tiers';
+import {
+  isCompanyTrialExpired,
+  PLAN_TIER_CONFIG,
+  resolveEffectiveCompanySubscription,
+  type PlanTierKey,
+} from '../../../common/constants/plan-tiers';
 import { validateReceiptMagicBytes } from '../../../common/security/security.utils';
 import { AppPrismaService } from '../../../common/services/prisma.service';
 
@@ -287,7 +292,7 @@ export class SubscriptionsService {
           })
         : null;
 
-    const [tiers, paymentSettings, paymentRequests] = await Promise.all([
+    const [tiers, paymentSettings, paymentRequests, basePlanConfig] = await Promise.all([
       this.getConfiguredTiers(),
       this.getPlatformPaymentSettings(),
       company && typeof this.prisma.subscriptionPaymentRequest?.findMany === 'function'
@@ -301,14 +306,15 @@ export class SubscriptionsService {
             take: 30,
           })
         : [],
+      company && typeof this.prisma.platformPlanConfig?.findUnique === 'function'
+        ? this.prisma.platformPlanConfig.findUnique({ where: { tier: company.planTier } })
+        : null,
     ]);
 
     const pendingRequest = paymentRequests.find((r) => r.status === 'PENDING_VERIFICATION') ?? null;
-    const expired = isCompanyTrialExpired(company);
-    const activePeriodEnd =
-      company?.planTier === 'TRIAL'
-        ? company.trialEndsAt
-        : company?.currentPeriodEndsAt || company?.subscriptionExpiresAt || null;
+    const effective = company ? resolveEffectiveCompanySubscription(company, basePlanConfig) : null;
+    const expired = effective ? effective.isExpired : isCompanyTrialExpired(company);
+    const activePeriodEnd = effective?.expiresAt ?? null;
 
     const daysRemaining = activePeriodEnd
       ? Math.max(0, Math.ceil((new Date(activePeriodEnd).getTime() - Date.now()) / (24 * 60 * 60 * 1000)))
@@ -320,26 +326,33 @@ export class SubscriptionsService {
         new Date(company.gracePeriodEndsAt).getTime() > Date.now(),
     );
 
-    const companySummary = company
-      ? {
-          id: company.id,
-          name: company.name,
-          planTier: company.planTier,
-          subscriptionStatus: expired ? 'EXPIRED' : company.subscriptionStatus,
-          trialEndsAt: company.trialEndsAt.toISOString(),
-          currentPeriodEndsAt: activePeriodEnd ? new Date(activePeriodEnd).toISOString() : null,
-          daysRemaining,
-          gracePeriodActive: graceActive,
-          gracePeriodEndsAt: company.gracePeriodEndsAt ? company.gracePeriodEndsAt.toISOString() : null,
-          gracePeriodUsedCount: company.gracePeriodUsedCount ?? 0,
-          canRequestGrace: Boolean(pendingRequest && !graceActive && (company.gracePeriodUsedCount ?? 0) < 1),
-          maxStores: company.maxStores,
-          maxUsersPerStore: company.maxUsersPerStore,
-          activeStoreCount: company.stores.length,
-          activeStaffCount: company.storeUsers.length,
-          isTrialExpired: expired,
-        }
-      : null;
+    const companySummary =
+      company && effective
+        ? {
+            id: company.id,
+            name: company.name,
+            planTier: company.planTier,
+            planName: effective.planName,
+            isCustom: effective.isCustom,
+            customPlanName: effective.customPlanName,
+            customPricePkr: effective.isCustom ? effective.monthlyPricePkr : null,
+            customExpiresAt: company.customExpiresAt ? company.customExpiresAt.toISOString() : null,
+            featureFlags: effective.featureFlags,
+            subscriptionStatus: expired ? 'EXPIRED' : company.subscriptionStatus,
+            trialEndsAt: company.trialEndsAt.toISOString(),
+            currentPeriodEndsAt: activePeriodEnd ? new Date(activePeriodEnd).toISOString() : null,
+            daysRemaining,
+            gracePeriodActive: graceActive,
+            gracePeriodEndsAt: company.gracePeriodEndsAt ? company.gracePeriodEndsAt.toISOString() : null,
+            gracePeriodUsedCount: company.gracePeriodUsedCount ?? 0,
+            canRequestGrace: Boolean(pendingRequest && !graceActive && (company.gracePeriodUsedCount ?? 0) < 1),
+            maxStores: effective.maxStores,
+            maxUsersPerStore: effective.maxUsersPerStore,
+            activeStoreCount: company.stores.length,
+            activeStaffCount: company.storeUsers.length,
+            isTrialExpired: expired,
+          }
+        : null;
 
     return {
       ...(subscription ?? {}),

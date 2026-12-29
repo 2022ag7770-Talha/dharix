@@ -11,10 +11,12 @@ import {
   Crown,
   MapPin,
   Power,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Store,
   Trash2,
   Users,
@@ -35,8 +37,10 @@ import { DharixManagersTab } from '@/components/super-admin/dharix-managers-tab'
 import { useAuth } from '@/contexts/auth-context';
 import {
   resources,
+  type CustomFeatureFlags,
   type PlatformPlanConfigRecord,
   type SuperAdminCompanyRow,
+  type UpsertCustomSubscriptionPayload,
 } from '@/lib/resources';
 import { cn } from '@/lib/utils';
 
@@ -116,6 +120,39 @@ function formatCountdown(isoDate: string) {
   return `${days}d ${hours}h left`;
 }
 
+const CUSTOM_FEATURE_FLAG_OPTIONS: Array<{
+  key: keyof CustomFeatureFlags;
+  label: string;
+  description: string;
+}> = [
+  { key: 'multiBranch', label: 'Multi-Branch & Transfers', description: 'Allow multiple city branches and inter-branch stock transfers.' },
+  { key: 'fbrPos', label: 'FBR POS Fiscalization', description: 'Enable FBR POS invoicing, QR codes & GST Annex-C reports.' },
+  { key: 'advancedReports', label: 'Advanced Reports & Exports', description: 'Unlock P&L analytics, dead-stock aging, and Excel/PDF exports.' },
+  { key: 'managerPin', label: 'Manager 4-Digit PIN Override', description: 'Require 4-digit manager PIN for high discounts and returns.' },
+  { key: 'serialTracking', label: 'IMEI / Serial Tracking', description: 'Track individual smartphone/electronics serial & IMEI numbers.' },
+  { key: 'expressRegister', label: 'Express Cash Register Mode', description: 'Fast keypad register billing mode for kiosks & general stores.' },
+];
+
+const DEFAULT_CUSTOM_FLAGS: CustomFeatureFlags = {
+  multiBranch: true,
+  fbrPos: true,
+  advancedReports: true,
+  managerPin: true,
+  serialTracking: true,
+  expressRegister: false,
+};
+
+function extractApiError(err: unknown, fallback: string): string {
+  const data = (err as { response?: { status?: number; data?: { message?: string | string[] } } })?.response?.data;
+  const status = (err as { response?: { status?: number } })?.response?.status;
+  const rawMsg = data?.message;
+  const formatted = Array.isArray(rawMsg) ? rawMsg.join(', ') : typeof rawMsg === 'string' ? rawMsg : '';
+  if (formatted) {
+    return status ? `[${status}] ${formatted}` : formatted;
+  }
+  return status ? `[${status}] ${fallback}` : fallback;
+}
+
 export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperAdminSection }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -145,6 +182,20 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
   const [unlimitedStores, setUnlimitedStores] = useState(false);
   const [customMaxUsers, setCustomMaxUsers] = useState('');
   const [unlimitedUsers, setUnlimitedUsers] = useState(false);
+
+  // Custom Subscription Modal State
+  const [customSubModalCompany, setCustomSubModalCompany] = useState<SuperAdminCompanyRow | null>(null);
+  const [customSubEnabled, setCustomSubEnabled] = useState(true);
+  const [customSubPlanName, setCustomSubPlanName] = useState('');
+  const [customSubPricePkr, setCustomSubPricePkr] = useState('');
+  const [customSubMaxStores, setCustomSubMaxStores] = useState('');
+  const [customSubUnlimitedStores, setCustomSubUnlimitedStores] = useState(false);
+  const [customSubMaxUsers, setCustomSubMaxUsers] = useState('');
+  const [customSubUnlimitedUsers, setCustomSubUnlimitedUsers] = useState(false);
+  const [customSubFlags, setCustomSubFlags] = useState<CustomFeatureFlags>(DEFAULT_CUSTOM_FLAGS);
+  const [customSubExpiresAt, setCustomSubExpiresAt] = useState('');
+  const [customSubNotes, setCustomSubNotes] = useState('');
+  const [customSubError, setCustomSubError] = useState<string | null>(null);
 
   // Plan Config Drafts
   const [planDrafts, setPlanDrafts] = useState<Record<string, PlatformPlanConfigRecord>>({});
@@ -200,6 +251,41 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
       setLimitsModalCompany(null);
       setBanner('Custom enterprise branch & seat limits updated.');
       refreshOverview();
+    },
+  });
+
+  const saveCustomSubMutation = useMutation({
+    mutationFn: (payload: { tenantId: string; data: UpsertCustomSubscriptionPayload }) =>
+      resources.superAdminSaveCustomSubscription(payload.tenantId, payload.data),
+    onSuccess: (res) => {
+      setCustomSubError(null);
+      setCustomSubModalCompany(null);
+      setErrorBanner(null);
+      setBanner(
+        res.effective.isCustom
+          ? `Saved custom subscription "${res.effective.planName}" (Rs. ${res.effective.monthlyPricePkr.toLocaleString()}/mo) for ${res.companyName}.`
+          : `Reverted ${res.companyName} to standard ${res.effective.planTier} plan.`,
+      );
+      queryClient.invalidateQueries({ queryKey: ['subscription'] });
+      refreshOverview();
+    },
+    onError: (err: unknown) => {
+      setCustomSubError(extractApiError(err, 'Could not save custom subscription.'));
+    },
+  });
+
+  const revertCustomSubMutation = useMutation({
+    mutationFn: (tenantId: string) => resources.superAdminRevertCustomSubscription(tenantId),
+    onSuccess: (res) => {
+      setCustomSubError(null);
+      setCustomSubModalCompany(null);
+      setErrorBanner(null);
+      setBanner(`Reverted "${res.companyName}" to standard ${res.basePlan.name} (${res.basePlan.tier}) limits.`);
+      queryClient.invalidateQueries({ queryKey: ['subscription'] });
+      refreshOverview();
+    },
+    onError: (err: unknown) => {
+      setCustomSubError(extractApiError(err, 'Could not revert custom subscription.'));
     },
   });
 
@@ -337,6 +423,33 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
     setCustomMaxStores(company.maxStores === null ? '' : String(company.maxStores));
     setUnlimitedUsers(company.maxUsersPerStore === null);
     setCustomMaxUsers(company.maxUsersPerStore === null ? '' : String(company.maxUsersPerStore));
+  };
+
+  const openCustomSubModal = (company: SuperAdminCompanyRow) => {
+    setCustomSubError(null);
+    setCustomSubModalCompany(company);
+    setCustomSubEnabled(true);
+    setCustomSubPlanName(company.customPlanName || `Custom Deal - ${company.name}`);
+    const defaultPrice =
+      company.customPricePkr !== null && company.customPricePkr !== undefined
+        ? company.customPricePkr
+        : company.effectiveMonthlyPricePkr ?? 0;
+    setCustomSubPricePkr(String(defaultPrice));
+
+    const effectiveStores = company.isCustom ? company.customMaxStores : company.maxStores;
+    setCustomSubUnlimitedStores(effectiveStores === null || effectiveStores === undefined);
+    setCustomSubMaxStores(effectiveStores === null || effectiveStores === undefined ? '' : String(effectiveStores));
+
+    const effectiveUsers = company.isCustom ? company.customMaxUsersPerStore : company.maxUsersPerStore;
+    setCustomSubUnlimitedUsers(effectiveUsers === null || effectiveUsers === undefined);
+    setCustomSubMaxUsers(effectiveUsers === null || effectiveUsers === undefined ? '' : String(effectiveUsers));
+
+    setCustomSubFlags({
+      ...DEFAULT_CUSTOM_FLAGS,
+      ...(company.customFeatureFlags ?? {}),
+    });
+    setCustomSubExpiresAt(company.customExpiresAt ? company.customExpiresAt.slice(0, 10) : '');
+    setCustomSubNotes(company.customBillingNotes || '');
   };
 
   const getPlanDraft = (plan: PlatformPlanConfigRecord) => planDrafts[plan.tier] ?? plan;
@@ -497,6 +610,12 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
                             <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-black">
                               {company.planTier}
                             </span>
+                            {company.isCustom && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#1D4ED8]/40 bg-[#EFF6FF] dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-black tracking-wide text-[#1D4ED8] dark:text-blue-300">
+                                <Sparkles className="h-3 w-3" />
+                                CUSTOM
+                              </span>
+                            )}
                             <span
                               className={cn(
                                 'rounded-md px-2 py-0.5 text-xs font-bold',
@@ -513,9 +632,24 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
                               {company.subscriptionStatus}
                             </span>
                           </div>
+                          {company.isCustom && (
+                            <p className="mt-1 text-xs font-semibold text-[#1D4ED8] dark:text-blue-300">
+                              {company.customPlanName || 'Custom Subscription'} · Rs.{' '}
+                              {Number(company.customPricePkr ?? company.effectiveMonthlyPricePkr ?? 0).toLocaleString()}/mo
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-3">
-                          {company.subscriptionStatus === 'TRIALING' ? (
+                          {company.isCustom && company.customExpiresAt ? (
+                            <div>
+                              <p className="font-semibold text-[#1D4ED8] dark:text-blue-300">
+                                Custom ends {new Date(company.customExpiresAt).toLocaleDateString()}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {formatCountdown(company.customExpiresAt)}
+                              </p>
+                            </div>
+                          ) : company.subscriptionStatus === 'TRIALING' ? (
                             <div>
                               <p className="font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
@@ -549,6 +683,14 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openCustomSubModal(company)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#0B1E3B] hover:bg-[#1D4ED8] px-2.5 py-1 text-xs font-bold text-white shadow-xs transition-colors"
+                            >
+                              <Sparkles className="h-3 w-3" />
+                              <span>Custom Subscription</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => openPlanModal(company)}
@@ -1173,6 +1315,292 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
           </div>
         </div>
       )}
+      {/* MODAL 2B: CUSTOM SUBSCRIPTION PER COMPANY / STORE */}
+      {customSubModalCompany && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto"
+          onClick={() => setCustomSubModalCompany(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Brand Header (#0B1E3B -> #1D4ED8) */}
+            <div
+              className="flex items-center justify-between px-6 py-4 text-white"
+              style={{ background: 'linear-gradient(135deg, #0B1E3B 0%, #1D4ED8 100%)' }}
+            >
+              <div>
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-emerald-300" />
+                  <h3 className="text-base font-black tracking-tight">Custom Subscription Deal</h3>
+                  {customSubModalCompany.isCustom && (
+                    <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-bold uppercase">
+                      Active Custom Override
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-blue-100 mt-0.5">
+                  {customSubModalCompany.name} · Base Tier: <strong>{customSubModalCompany.planTier}</strong> (does not affect public pricing tiers)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCustomSubModalCompany(null)}
+                className="rounded-lg p-1.5 text-white/80 hover:bg-white/15 hover:text-white transition-colors"
+                aria-label="Close custom subscription modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setCustomSubError(null);
+                const priceNum = Number(customSubPricePkr === '' ? 0 : customSubPricePkr);
+                if (!Number.isFinite(priceNum) || priceNum < 0) {
+                  setCustomSubError('Please enter a valid non-negative monthly price in PKR.');
+                  return;
+                }
+                const parsedStores = customSubUnlimitedStores ? null : Number(customSubMaxStores);
+                if (!customSubUnlimitedStores && (!Number.isInteger(parsedStores) || (parsedStores ?? 0) < 1)) {
+                  setCustomSubError('Max Stores must be a whole number ≥ 1, or check Unlimited.');
+                  return;
+                }
+                const parsedUsers = customSubUnlimitedUsers ? null : Number(customSubMaxUsers);
+                if (!customSubUnlimitedUsers && (!Number.isInteger(parsedUsers) || (parsedUsers ?? 0) < 1)) {
+                  setCustomSubError('Max Users per Store must be a whole number ≥ 1, or check Unlimited.');
+                  return;
+                }
+
+                const payload: UpsertCustomSubscriptionPayload = {
+                  isCustom: customSubEnabled,
+                  customPlanName: customSubPlanName.trim() || `Custom Deal - ${customSubModalCompany.name}`,
+                  customPricePkr: priceNum,
+                  customMaxStores: parsedStores,
+                  customMaxUsersPerStore: parsedUsers,
+                  customFeatureFlags: customSubFlags,
+                  customBillingNotes: customSubNotes.trim() || null,
+                  customExpiresAt: customSubExpiresAt.trim() ? new Date(`${customSubExpiresAt.trim()}T23:59:59.000Z`).toISOString() : null,
+                };
+                saveCustomSubMutation.mutate({ tenantId: customSubModalCompany.id, data: payload });
+              }}
+              className="p-6 space-y-5 text-xs max-h-[80vh] overflow-y-auto"
+            >
+              {customSubError && (
+                <div className="rounded-xl border border-red-300 dark:border-red-900 bg-[#FEF2F2] dark:bg-red-950/40 px-4 py-3 text-xs font-semibold text-[#DC2626] dark:text-red-300">
+                  {customSubError}
+                </div>
+              )}
+
+              {/* Enable Custom Subscription Toggle */}
+              <div className="flex items-center justify-between rounded-xl border border-border bg-muted/30 px-4 py-3">
+                <div>
+                  <p className="font-bold text-sm text-foreground">Enable Custom Subscription</p>
+                  <p className="text-xs text-muted-foreground">
+                    Overrides base {customSubModalCompany.planTier} limits, pricing, and feature flags for this company only.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={customSubEnabled}
+                    onChange={(e) => setCustomSubEnabled(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:bg-[#1D4ED8] after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5" />
+                </label>
+              </div>
+
+              {/* Custom Plan Name & Price */}
+              <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-4', !customSubEnabled && 'opacity-50 pointer-events-none')}>
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-foreground">Custom Plan Label</label>
+                  <input
+                    type="text"
+                    value={customSubPlanName}
+                    onChange={(e) => setCustomSubPlanName(e.target.value)}
+                    placeholder="e.g. Enterprise Custom - XYZ Mart"
+                    className="w-full h-10 rounded-xl border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-foreground">Custom Monthly Price (PKR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={customSubPricePkr}
+                    onChange={(e) => setCustomSubPricePkr(e.target.value)}
+                    placeholder="e.g. 8500"
+                    className="w-full h-10 rounded-xl border border-border bg-background px-3 text-sm font-mono font-bold text-foreground"
+                  />
+                </div>
+              </div>
+
+              {/* Branch & User Limits */}
+              <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-4', !customSubEnabled && 'opacity-50 pointer-events-none')}>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-foreground">Max Stores / Branches</label>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={customSubUnlimitedStores}
+                        onChange={(e) => setCustomSubUnlimitedStores(e.target.checked)}
+                      />
+                      <span>Unlimited</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    disabled={customSubUnlimitedStores}
+                    value={customSubUnlimitedStores ? '' : customSubMaxStores}
+                    onChange={(e) => setCustomSubMaxStores(e.target.value)}
+                    placeholder={customSubUnlimitedStores ? 'Unlimited branches' : 'e.g. 10'}
+                    className="w-full h-10 rounded-xl border border-border bg-background px-3 text-sm font-mono disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-foreground">Max Users per Store</label>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={customSubUnlimitedUsers}
+                        onChange={(e) => setCustomSubUnlimitedUsers(e.target.checked)}
+                      />
+                      <span>Unlimited</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    disabled={customSubUnlimitedUsers}
+                    value={customSubUnlimitedUsers ? '' : customSubMaxUsers}
+                    onChange={(e) => setCustomSubMaxUsers(e.target.value)}
+                    placeholder={customSubUnlimitedUsers ? 'Unlimited staff per store' : 'e.g. 15'}
+                    className="w-full h-10 rounded-xl border border-border bg-background px-3 text-sm font-mono disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {/* Feature Flags */}
+              <div className={cn('space-y-2', !customSubEnabled && 'opacity-50 pointer-events-none')}>
+                <label className="block font-bold text-foreground">Feature Flags</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {CUSTOM_FEATURE_FLAG_OPTIONS.map((opt) => {
+                    const checked = Boolean(customSubFlags[opt.key]);
+                    return (
+                      <label
+                        key={opt.key}
+                        className={cn(
+                          'flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-colors',
+                          checked
+                            ? 'border-[#1D4ED8]/50 bg-[#EFF6FF]/60 dark:bg-blue-950/30'
+                            : 'border-border bg-background hover:bg-muted/30',
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setCustomSubFlags((prev) => ({
+                              ...prev,
+                              [opt.key]: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 accent-[#1D4ED8]"
+                        />
+                        <div className="leading-snug">
+                          <p className="font-bold text-foreground">{opt.label}</p>
+                          <p className="text-[11px] text-muted-foreground">{opt.description}</p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Expiry Date & Internal Billing Notes */}
+              <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-4', !customSubEnabled && 'opacity-50 pointer-events-none')}>
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-foreground">
+                    Custom Expiry Date <span className="font-normal text-muted-foreground">(Optional)</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={customSubExpiresAt}
+                    onChange={(e) => setCustomSubExpiresAt(e.target.value)}
+                    className="w-full h-10 rounded-xl border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Leave blank for ongoing custom billing without automatic expiry.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-foreground">Internal Billing Notes</label>
+                  <textarea
+                    rows={3}
+                    value={customSubNotes}
+                    onChange={(e) => setCustomSubNotes(e.target.value)}
+                    placeholder="e.g. Negotiated annual B2B contract, Raast settlement every 1st of month..."
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground resize-none"
+                  />
+                </div>
+              </div>
+
+              {/* Footer Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+                <div>
+                  {customSubModalCompany.isCustom && (
+                    <button
+                      type="button"
+                      disabled={revertCustomSubMutation.isPending || saveCustomSubMutation.isPending}
+                      onClick={() => revertCustomSubMutation.mutate(customSubModalCompany.id)}
+                      className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-red-300 dark:border-red-900 bg-[#FEF2F2] dark:bg-red-950/40 px-3.5 text-xs font-bold text-[#DC2626] dark:text-red-300 hover:bg-[#DC2626] hover:text-white transition-colors disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>{revertCustomSubMutation.isPending ? 'Reverting...' : 'Revert to Standard Plan'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCustomSubModalCompany(null)}
+                    className="h-10 rounded-xl border border-border bg-background px-4 text-xs font-bold text-muted-foreground hover:text-foreground"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saveCustomSubMutation.isPending || revertCustomSubMutation.isPending}
+                    className="inline-flex items-center gap-1.5 h-10 rounded-xl bg-[#0B1E3B] hover:bg-[#1D4ED8] px-5 text-xs font-bold text-white shadow-sm transition-colors disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>
+                      {saveCustomSubMutation.isPending
+                        ? 'Saving...'
+                        : customSubEnabled
+                          ? 'Save Custom Subscription'
+                          : 'Disable Custom & Revert'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* MODAL 3: PERMANENTLY DELETE COMPANY (TYPE COMPANY NAME OR DELETE) */}
       {deleteCompanyModal && (
         <div

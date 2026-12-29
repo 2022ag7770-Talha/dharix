@@ -66,6 +66,11 @@ interface SubscriptionPayload {
     id: string;
     name: string;
     planTier: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+    planName?: string;
+    isCustom?: boolean;
+    customPlanName?: string | null;
+    customPricePkr?: number | null;
+    customExpiresAt?: string | null;
     subscriptionStatus: 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'EXPIRED' | 'SUSPENDED';
     trialEndsAt: string;
     currentPeriodEndsAt?: string | null;
@@ -466,11 +471,24 @@ export default function SubscriptionPage() {
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <CardTitle className="flex items-center gap-2 text-base">
+                  <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                     <Crown className="h-5 w-5 text-primary" />
                     <span>
-                      {company.name} — {activeTier === 'TRIAL' ? '3-Day Free Trial' : `${activeTier} Plan`}
+                      {company.name} —{' '}
+                      {company.isCustom && company.customPlanName
+                        ? company.customPlanName
+                        : activeTier === 'TRIAL'
+                          ? '3-Day Free Trial'
+                          : `${activeTier} Plan`}
                     </span>
+                    {company.isCustom && (
+                      <span className="rounded-md border border-[#1D4ED8]/30 bg-[#EFF6FF] dark:bg-blue-950/50 px-2 py-0.5 text-[11px] font-black tracking-wide text-[#1D4ED8] dark:text-blue-300">
+                        CUSTOM DEAL
+                        {company.customPricePkr !== null && company.customPricePkr !== undefined
+                          ? ` · Rs. ${Number(company.customPricePkr).toLocaleString()}/mo`
+                          : ''}
+                      </span>
+                    )}
                   </CardTitle>
                   <CardDescription>
                     {trialing && company.trialEndsAt

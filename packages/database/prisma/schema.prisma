@@ -1052,11 +1052,19 @@ model Company {
   gracePeriodActive     Boolean                   @default(false)
   gracePeriodEndsAt     DateTime?
   gracePeriodUsedCount  Int                       @default(0)
-  suspendedReason       String?
-  maxStores             Int?                      @default(1)
-  maxUsersPerStore      Int?                      @default(2)
-  createdAt             DateTime                  @default(now())
-  updatedAt             DateTime                  @updatedAt
+  suspendedReason        String?
+  maxStores              Int?                      @default(1)
+  maxUsersPerStore       Int?                      @default(2)
+  isCustom               Boolean                   @default(false)
+  customPlanName         String?
+  customPricePkr         Decimal?                  @db.Decimal(12, 2)
+  customMaxStores        Int?
+  customMaxUsersPerStore Int?
+  customFeatureFlags     Json?
+  customBillingNotes     String?
+  customExpiresAt        DateTime?
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
 
   stores         Store[]
   storeUsers     StoreUser[]

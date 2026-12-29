@@ -14,14 +14,33 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import argon2 from 'argon2';
-import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Matches, Min, MinLength } from 'class-validator';
-import { PLAN_TIER_CONFIG, type PlanTierKey } from '../../common/constants/plan-tiers';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  Min,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
+import {
+  PLAN_TIER_CONFIG,
+  normalizeCustomFeatureFlags,
+  resolveEffectiveCompanySubscription,
+  type PlanTierKey,
+} from '../../common/constants/plan-tiers';
 import { DharixManagerGuard } from '../../common/guards/dharix-manager.guard';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { isMasterSuperAdminEmail, sendSecurityNotification } from '../../common/security/security.utils';
@@ -127,10 +146,60 @@ export class AdminUpdateCompanyPlanDto {
 
 export class AdminUpdateCompanyLimitsDto {
   @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
   maxStores?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
   maxUsersPerStore?: number | null;
+}
+
+export class UpsertCustomSubscriptionDto {
+  @IsOptional()
+  @IsBoolean()
+  isCustom?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  customPlanName?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  customPricePkr?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  customMaxStores?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  customMaxUsersPerStore?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsObject()
+  customFeatureFlags?: Record<string, boolean> | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  customBillingNotes?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  customExpiresAt?: string | null;
 }
 
 export class AdminUpdateCompanyStatusDto {
@@ -434,22 +503,26 @@ export class SuperAdminService {
       }),
     ]);
 
-    const priceByTier = new Map<string, number>(plans.map((p) => [p.tier, Number(p.pricePkr || 0)]));
+    const planByTier = new Map(plans.map((p) => [p.tier, p]));
 
     let activePaidSubscriptions = 0;
     let activeTrials = 0;
     let expiredOrSuspended = 0;
     let totalMrrPkr = 0;
 
-    const nowMs = Date.now();
     const mappedCompanies = companies.map((c) => {
-      const isTrialTimeExpired =
-        c.planTier === 'TRIAL' && c.subscriptionStatus === 'TRIALING' && new Date(c.trialEndsAt).getTime() < nowMs;
-      const effectiveStatus = isTrialTimeExpired ? 'EXPIRED' : c.subscriptionStatus;
+      const basePlan = planByTier.get(c.planTier as PlanTierKey) ?? null;
+      const effective = resolveEffectiveCompanySubscription(c, basePlan);
+      const effectiveStatus =
+        c.subscriptionStatus === 'SUSPENDED'
+          ? 'SUSPENDED'
+          : effective.isExpired
+            ? 'EXPIRED'
+            : c.subscriptionStatus;
 
-      if (effectiveStatus === 'ACTIVE' && c.planTier !== 'TRIAL') {
+      if (effectiveStatus === 'ACTIVE' && (c.isCustom || c.planTier !== 'TRIAL')) {
         activePaidSubscriptions += 1;
-        totalMrrPkr += priceByTier.get(c.planTier) ?? PLAN_TIER_CONFIG[c.planTier as PlanTierKey]?.pricePkr ?? 0;
+        totalMrrPkr += effective.monthlyPricePkr;
       } else if (effectiveStatus === 'TRIALING') {
         activeTrials += 1;
       } else if (effectiveStatus === 'EXPIRED' || effectiveStatus === 'SUSPENDED') {
@@ -464,12 +537,23 @@ export class SuperAdminService {
         name: c.name,
         owner: c.owner,
         planTier: c.planTier as PlanTierKey,
+        planName: effective.planName,
         subscriptionStatus: effectiveStatus,
         trialEndsAt: c.trialEndsAt,
         subscriptionExpiresAt: c.subscriptionExpiresAt,
         suspendedReason: c.suspendedReason,
-        maxStores: c.maxStores,
-        maxUsersPerStore: c.maxUsersPerStore,
+        maxStores: effective.maxStores,
+        maxUsersPerStore: effective.maxUsersPerStore,
+        isCustom: effective.isCustom,
+        customPlanName: c.customPlanName ?? null,
+        customPricePkr:
+          c.customPricePkr !== null && c.customPricePkr !== undefined ? Number(c.customPricePkr) : null,
+        customMaxStores: c.customMaxStores ?? null,
+        customMaxUsersPerStore: c.customMaxUsersPerStore ?? null,
+        customFeatureFlags: effective.featureFlags,
+        customBillingNotes: c.customBillingNotes ?? null,
+        customExpiresAt: c.customExpiresAt ? c.customExpiresAt.toISOString() : null,
+        effectiveMonthlyPricePkr: effective.monthlyPricePkr,
         activeStoresCount: c.stores.filter((s) => s.isActive).length,
         staffSeatsUsed: activeStaff.length,
         createdAt: c.createdAt,
@@ -613,6 +697,266 @@ export class SuperAdminService {
         ...(maxUsersPerStore !== undefined ? { maxUsersPerStore } : {}),
       },
     });
+  }
+
+  private async resolveTenantCompany(tenantId: string) {
+    const cleanId = String(tenantId || '').trim();
+    if (!cleanId) {
+      throw new NotFoundException('Company / tenant not found');
+    }
+    const company = await this.prisma.company.findFirst({
+      where: { OR: [{ id: cleanId }, { businessId: cleanId }] },
+      include: {
+        owner: { select: { id: true, name: true, email: true } },
+        stores: { where: { isActive: true }, select: { id: true, name: true, city: true } },
+      },
+    });
+    if (!company) {
+      throw new NotFoundException('Company / tenant not found');
+    }
+    return company;
+  }
+
+  async getTenantSubscription(tenantId: string) {
+    const [company, plans] = await Promise.all([
+      this.resolveTenantCompany(tenantId),
+      this.ensurePlanConfigs(),
+    ]);
+    const basePlan = plans.find((p) => p.tier === company.planTier) ?? null;
+    const effective = resolveEffectiveCompanySubscription(company, basePlan);
+
+    return {
+      tenantId: company.id,
+      businessId: company.businessId,
+      companyName: company.name,
+      owner: company.owner,
+      basePlan: {
+        tier: company.planTier as PlanTierKey,
+        name: basePlan?.displayName || PLAN_TIER_CONFIG[company.planTier as PlanTierKey]?.displayName || company.planTier,
+        monthlyPricePkr: Number(basePlan?.monthlyPricePkr ?? basePlan?.pricePkr ?? 0),
+        maxStores: basePlan?.maxStores ?? null,
+        maxUsersPerStore: basePlan?.maxUsersPerStore ?? null,
+        featureFlags: normalizeCustomFeatureFlags(basePlan?.featureFlags, company.planTier as PlanTierKey),
+      },
+      customOverride: {
+        isCustom: Boolean(company.isCustom),
+        customPlanName: company.customPlanName ?? null,
+        customPricePkr:
+          company.customPricePkr !== null && company.customPricePkr !== undefined
+            ? Number(company.customPricePkr)
+            : null,
+        customMaxStores: company.customMaxStores ?? null,
+        customMaxUsersPerStore: company.customMaxUsersPerStore ?? null,
+        customFeatureFlags: normalizeCustomFeatureFlags(
+          company.customFeatureFlags,
+          company.planTier as PlanTierKey,
+          normalizeCustomFeatureFlags(basePlan?.featureFlags, company.planTier as PlanTierKey),
+        ),
+        customBillingNotes: company.customBillingNotes ?? null,
+        customExpiresAt: company.customExpiresAt ? company.customExpiresAt.toISOString() : null,
+      },
+      effective: {
+        ...effective,
+        expiresAt: effective.expiresAt ? effective.expiresAt.toISOString() : null,
+      },
+      subscriptionStatus: company.subscriptionStatus,
+      activeStoresCount: company.stores.length,
+    };
+  }
+
+  async upsertTenantCustomSubscription(
+    tenantId: string,
+    data: UpsertCustomSubscriptionDto,
+    actorUserId?: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const [company, plans] = await Promise.all([
+      this.resolveTenantCompany(tenantId),
+      this.ensurePlanConfigs(),
+    ]);
+
+    const enableCustom = data.isCustom ?? true;
+    if (!enableCustom) {
+      return this.deleteTenantCustomSubscription(tenantId, actorUserId, meta);
+    }
+
+    const basePlan = plans.find((p) => p.tier === company.planTier) ?? null;
+    const baseFlags = normalizeCustomFeatureFlags(basePlan?.featureFlags, company.planTier as PlanTierKey);
+
+    const parsedPlanName =
+      data.customPlanName !== undefined
+        ? data.customPlanName?.trim() || null
+        : company.customPlanName ?? `Custom ${company.name}`;
+
+    const parsedPrice =
+      data.customPricePkr !== undefined
+        ? data.customPricePkr === null
+          ? null
+          : Number(data.customPricePkr)
+        : company.customPricePkr !== null && company.customPricePkr !== undefined
+          ? Number(company.customPricePkr)
+          : Number(basePlan?.monthlyPricePkr ?? basePlan?.pricePkr ?? 0);
+
+    if (parsedPrice !== null && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+      throw new BadRequestException('Custom monthly price (PKR) must be a valid non-negative number.');
+    }
+
+    const parsedMaxStores =
+      data.customMaxStores !== undefined
+        ? data.customMaxStores === null
+          ? null
+          : Math.max(1, Math.floor(Number(data.customMaxStores)))
+        : company.customMaxStores ?? null;
+
+    const parsedMaxUsersPerStore =
+      data.customMaxUsersPerStore !== undefined
+        ? data.customMaxUsersPerStore === null
+          ? null
+          : Math.max(1, Math.floor(Number(data.customMaxUsersPerStore)))
+        : company.customMaxUsersPerStore ?? null;
+
+    let parsedExpiresAt: Date | null = company.customExpiresAt ?? null;
+    if (data.customExpiresAt !== undefined) {
+      if (!data.customExpiresAt || !String(data.customExpiresAt).trim()) {
+        parsedExpiresAt = null;
+      } else {
+        const dt = new Date(data.customExpiresAt);
+        if (Number.isNaN(dt.getTime())) {
+          throw new BadRequestException('Invalid customExpiresAt date format. Use ISO date (YYYY-MM-DD or ISO-8601).');
+        }
+        parsedExpiresAt = dt;
+      }
+    }
+
+    const normalizedFlags = normalizeCustomFeatureFlags(
+      data.customFeatureFlags !== undefined ? data.customFeatureFlags : company.customFeatureFlags,
+      company.planTier as PlanTierKey,
+      baseFlags,
+    );
+
+    const parsedNotes =
+      data.customBillingNotes !== undefined
+        ? data.customBillingNotes?.trim() || null
+        : company.customBillingNotes ?? null;
+
+    const shouldActivate =
+      (company.subscriptionStatus === 'TRIALING' || company.subscriptionStatus === 'EXPIRED') &&
+      (!parsedExpiresAt || parsedExpiresAt.getTime() > Date.now());
+
+    await this.prisma.company.update({
+      where: { id: company.id },
+      data: {
+        isCustom: true,
+        customPlanName: parsedPlanName,
+        customPricePkr: parsedPrice !== null ? new Prisma.Decimal(parsedPrice) : null,
+        customMaxStores: parsedMaxStores,
+        customMaxUsersPerStore: parsedMaxUsersPerStore,
+        customFeatureFlags: normalizedFlags as unknown as Prisma.InputJsonValue,
+        customBillingNotes: parsedNotes,
+        customExpiresAt: parsedExpiresAt,
+        maxStores: parsedMaxStores,
+        maxUsersPerStore: parsedMaxUsersPerStore,
+        ...(parsedExpiresAt ? { subscriptionExpiresAt: parsedExpiresAt, currentPeriodEndsAt: parsedExpiresAt } : {}),
+        ...(shouldActivate ? { subscriptionStatus: 'ACTIVE', suspendedReason: null } : {}),
+      },
+    });
+
+    if (company.businessId && typeof this.prisma.auditLog?.create === 'function') {
+      await this.prisma.auditLog.create({
+        data: {
+          businessId: company.businessId,
+          companyId: company.id,
+          actorUserId: actorUserId ?? null,
+          action: 'CUSTOM_SUBSCRIPTION_SAVED',
+          entityType: 'company_subscription',
+          entityId: company.id,
+          reason: `Custom subscription saved: ${parsedPlanName || 'Custom Deal'} (Rs. ${(parsedPrice ?? 0).toLocaleString()}/mo)`,
+          ipAddress: meta?.ipAddress ?? null,
+          userAgent: meta?.userAgent ?? null,
+          metadata: {
+            isCustom: true,
+            customPlanName: parsedPlanName,
+            customPricePkr: parsedPrice,
+            customMaxStores: parsedMaxStores,
+            customMaxUsersPerStore: parsedMaxUsersPerStore,
+            customFeatureFlags: normalizedFlags,
+            customBillingNotes: parsedNotes,
+            customExpiresAt: parsedExpiresAt ? parsedExpiresAt.toISOString() : null,
+          } as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    this.realtimeEvents?.emit({
+      type: 'SUBSCRIPTION_UPDATED',
+      businessId: company.businessId,
+      companyId: company.id,
+      scopes: ['super-admin', 'subscription', 'auth-me', 'audit'],
+    });
+
+    return this.getTenantSubscription(company.id);
+  }
+
+  async deleteTenantCustomSubscription(
+    tenantId: string,
+    actorUserId?: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const [company, plans] = await Promise.all([
+      this.resolveTenantCompany(tenantId),
+      this.ensurePlanConfigs(),
+    ]);
+
+    const basePlan =
+      plans.find((p) => p.tier === company.planTier) ??
+      PLAN_TIER_CONFIG[company.planTier as PlanTierKey] ??
+      PLAN_TIER_CONFIG.BASIC;
+
+    await this.prisma.company.update({
+      where: { id: company.id },
+      data: {
+        isCustom: false,
+        customPlanName: null,
+        customPricePkr: null,
+        customMaxStores: null,
+        customMaxUsersPerStore: null,
+        customFeatureFlags: Prisma.DbNull,
+        customBillingNotes: null,
+        customExpiresAt: null,
+        maxStores: basePlan.maxStores,
+        maxUsersPerStore: basePlan.maxUsersPerStore,
+      },
+    });
+
+    if (company.businessId && typeof this.prisma.auditLog?.create === 'function') {
+      await this.prisma.auditLog.create({
+        data: {
+          businessId: company.businessId,
+          companyId: company.id,
+          actorUserId: actorUserId ?? null,
+          action: 'CUSTOM_SUBSCRIPTION_REVERTED',
+          entityType: 'company_subscription',
+          entityId: company.id,
+          reason: `Reverted "${company.name}" to standard ${company.planTier} plan`,
+          ipAddress: meta?.ipAddress ?? null,
+          userAgent: meta?.userAgent ?? null,
+          metadata: {
+            restoredTier: company.planTier,
+            restoredMaxStores: basePlan.maxStores,
+            restoredMaxUsersPerStore: basePlan.maxUsersPerStore,
+          } as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    this.realtimeEvents?.emit({
+      type: 'SUBSCRIPTION_UPDATED',
+      businessId: company.businessId,
+      companyId: company.id,
+      scopes: ['super-admin', 'subscription', 'auth-me', 'audit'],
+    });
+
+    return this.getTenantSubscription(company.id);
   }
 
   async updateCompanyStatus(companyId: string, data: AdminUpdateCompanyStatusDto) {
@@ -2250,6 +2594,49 @@ export class SuperAdminController {
   @Patch('companies/:id/limits')
   updateCompanyLimits(@Param('id', ParseUUIDPipe) id: string, @Body() body: AdminUpdateCompanyLimitsDto) {
     return this.service.updateCompanyLimits(id, body);
+  }
+
+  @Get('tenants/:tenantId/subscription')
+  getTenantSubscription(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    return this.service.getTenantSubscription(tenantId);
+  }
+
+  @Put('tenants/:tenantId/subscription/custom')
+  putTenantCustomSubscription(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Body() body: UpsertCustomSubscriptionDto,
+    @Req() req: ClientIpRequestLike & { user?: { id?: string } },
+  ) {
+    const ua = req.headers?.['user-agent'];
+    return this.service.upsertTenantCustomSubscription(tenantId, body, req.user?.id, {
+      ipAddress: getClientIp(req),
+      userAgent: typeof ua === 'string' ? ua : Array.isArray(ua) ? ua[0] : null,
+    });
+  }
+
+  @Patch('tenants/:tenantId/subscription/custom')
+  patchTenantCustomSubscription(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Body() body: UpsertCustomSubscriptionDto,
+    @Req() req: ClientIpRequestLike & { user?: { id?: string } },
+  ) {
+    const ua = req.headers?.['user-agent'];
+    return this.service.upsertTenantCustomSubscription(tenantId, body, req.user?.id, {
+      ipAddress: getClientIp(req),
+      userAgent: typeof ua === 'string' ? ua : Array.isArray(ua) ? ua[0] : null,
+    });
+  }
+
+  @Delete('tenants/:tenantId/subscription/custom')
+  deleteTenantCustomSubscription(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Req() req: ClientIpRequestLike & { user?: { id?: string } },
+  ) {
+    const ua = req.headers?.['user-agent'];
+    return this.service.deleteTenantCustomSubscription(tenantId, req.user?.id, {
+      ipAddress: getClientIp(req),
+      userAgent: typeof ua === 'string' ? ua : Array.isArray(ua) ? ua[0] : null,
+    });
   }
 
   @Patch('companies/:id/status')

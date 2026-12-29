@@ -18,7 +18,7 @@ import {
 } from '@nestjs/common';
 import argon2 from 'argon2';
 import { IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from 'class-validator';
-import { PLAN_TIER_CONFIG, type PlanTierKey } from '../../common/constants/plan-tiers';
+import { resolveEffectiveCompanySubscription } from '../../common/constants/plan-tiers';
 import { Roles } from '../../common/decorators/tenant.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { TenantMembershipGuard } from '../../common/guards/tenant-membership.guard';
@@ -482,21 +482,31 @@ export class StoresService {
         ? company.stores.filter((s) => s.id === storeUser.storeId)
         : company.stores;
 
+    const effective = resolveEffectiveCompanySubscription(company);
+    const multiBranchAllowed =
+      effective.isCustom
+        ? Boolean(effective.featureFlags.multiBranch || effective.maxStores === null || effective.maxStores > 1)
+        : company.planTier !== 'TRIAL';
+
     return {
       company: {
         id: company.id,
         name: company.name,
         planTier: company.planTier,
+        planName: effective.planName,
+        isCustom: effective.isCustom,
+        customPlanName: effective.customPlanName,
         subscriptionStatus: company.subscriptionStatus,
         trialEndsAt: company.trialEndsAt,
-        maxStores: company.maxStores,
-        maxUsersPerStore: company.maxUsersPerStore,
+        maxStores: effective.maxStores,
+        maxUsersPerStore: effective.maxUsersPerStore,
+        featureFlags: effective.featureFlags,
       },
       stores: accessibleStores,
       canAddStore:
         (!storeUser || storeUser.role === 'COMPANY_OWNER') &&
-        company.planTier !== 'TRIAL' &&
-        (company.maxStores === null || company.stores.length < company.maxStores),
+        multiBranchAllowed &&
+        (effective.maxStores === null || company.stores.length < effective.maxStores),
     };
   }
 
@@ -520,18 +530,24 @@ export class StoresService {
       throw new ForbiddenException('Only the Company Owner can create new stores/branches');
     }
 
-    if (company.planTier === 'TRIAL') {
+    const effective = resolveEffectiveCompanySubscription(company);
+    const multiBranchAllowed = effective.isCustom
+      ? Boolean(effective.featureFlags.multiBranch || effective.maxStores === null || effective.maxStores > 1)
+      : company.planTier !== 'TRIAL';
+
+    if (!multiBranchAllowed) {
       throw new ForbiddenException(
-        'Multi-branch creation is locked during the 3-day free trial. Upgrade to Pro or Enterprise to add branches.',
+        effective.isCustom
+          ? `Multi-branch creation is disabled on your custom plan (${effective.planName}). Contact Dharix support to enable multi-branch.`
+          : 'Multi-branch creation is locked during the 3-day free trial. Upgrade to Pro or Enterprise to add branches.',
       );
     }
 
-    const tierConfig = PLAN_TIER_CONFIG[company.planTier as PlanTierKey];
-    const effectiveMaxStores = company.maxStores ?? tierConfig?.maxStores ?? null;
+    const effectiveMaxStores = effective.maxStores;
 
     if (effectiveMaxStores !== null && company.stores.length >= effectiveMaxStores) {
       throw new ForbiddenException(
-        `Branch limit reached (${company.stores.length}/${effectiveMaxStores} stores on ${company.planTier} plan). Upgrade your plan to add more locations.`,
+        `Branch limit reached (${company.stores.length}/${effectiveMaxStores} stores on ${effective.planName}). Upgrade your plan to add more locations.`,
       );
     }
 

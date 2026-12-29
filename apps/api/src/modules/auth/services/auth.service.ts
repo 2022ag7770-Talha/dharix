@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { DEFAULT_SYSTEM_ROLES } from '../../../common/constants/app.constants';
-import { isCompanyTrialExpired } from '../../../common/constants/plan-tiers';
+import {
+  isCompanyTrialExpired,
+  resolveEffectiveCompanySubscription,
+  type CustomFeatureFlags,
+} from '../../../common/constants/plan-tiers';
 import {
   buildTotpUri,
   decryptSecret,
@@ -122,6 +126,12 @@ export interface CompanySummary {
   id: string;
   name: string;
   planTier: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+  planName?: string;
+  isCustom?: boolean;
+  customPlanName?: string | null;
+  customPricePkr?: number | null;
+  customExpiresAt?: string | null;
+  featureFlags?: CustomFeatureFlags;
   subscriptionStatus: 'TRIALING' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
   trialEndsAt: string;
   maxStores: number | null;
@@ -650,9 +660,14 @@ export class AuthService {
       });
     }
 
-    // Automatically mark trial expired if trialEndsAt has elapsed
-    const expired = isCompanyTrialExpired(company);
-    if (expired && company.subscriptionStatus !== 'EXPIRED') {
+    // Automatically mark trial/custom expired if expiry timestamp has elapsed
+    const basePlanConfig =
+      typeof this.prisma.platformPlanConfig?.findUnique === 'function'
+        ? await this.prisma.platformPlanConfig.findUnique({ where: { tier: company.planTier } })
+        : null;
+    const effective = resolveEffectiveCompanySubscription(company, basePlanConfig);
+    const expired = effective.isExpired;
+    if (expired && company.subscriptionStatus !== 'EXPIRED' && company.subscriptionStatus !== 'SUSPENDED') {
       await this.prisma.company.update({
         where: { id: company.id },
         data: { subscriptionStatus: 'EXPIRED' },
@@ -672,10 +687,16 @@ export class AuthService {
         id: company.id,
         name: company.name,
         planTier: company.planTier as CompanySummary['planTier'],
+        planName: effective.planName,
+        isCustom: effective.isCustom,
+        customPlanName: effective.customPlanName,
+        customPricePkr: effective.isCustom ? effective.monthlyPricePkr : null,
+        customExpiresAt: company.customExpiresAt ? company.customExpiresAt.toISOString() : null,
+        featureFlags: effective.featureFlags,
         subscriptionStatus: company.subscriptionStatus as CompanySummary['subscriptionStatus'],
         trialEndsAt: company.trialEndsAt.toISOString(),
-        maxStores: company.maxStores,
-        maxUsersPerStore: company.maxUsersPerStore,
+        maxStores: effective.maxStores,
+        maxUsersPerStore: effective.maxUsersPerStore,
         isTrialExpired: expired,
       },
       storeRole: storeUser.role as 'COMPANY_OWNER' | 'STORE_MANAGER' | 'SALESPERSON',
