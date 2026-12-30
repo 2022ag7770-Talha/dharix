@@ -49,16 +49,20 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
     challengeToken: string;
+    defaultMethod: 'AUTHENTICATOR_APP' | 'EMAIL_OTP';
+    availableMethods: Array<'AUTHENTICATOR_APP' | 'EMAIL_OTP' | 'RECOVERY_CODE'>;
     channel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP';
     maskedEmail: string;
     method: string;
     hasTotp: boolean;
+    emailSent: boolean;
     expiresInSeconds: number;
     deliveryMode?: string;
   } | null>(null);
+  const [active2faMethod, setActive2faMethod] = useState<'AUTHENTICATOR_APP' | 'EMAIL_OTP' | 'RECOVERY_CODE'>('EMAIL_OTP');
+  const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
   const [otpSecondsLeft, setOtpSecondsLeft] = useState(300);
   const [otpTimerEpoch, setOtpTimerEpoch] = useState(0);
-  const [useFallbackCodeMode, setUseFallbackCodeMode] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [sessionReplacedNotice, setSessionReplacedNotice] = useState(false);
@@ -83,9 +87,9 @@ export default function LoginPage() {
     }
   }, [storeName, email]);
 
-  // Live 5-minute countdown timer for 2FA verification step (restarts on every Sign In / Resend)
+  // Live 5-minute countdown timer for Email OTP verification step (only active once an email OTP is sent)
   useEffect(() => {
-    if (!twoFactorChallenge) return undefined;
+    if (!twoFactorChallenge || !twoFactorChallenge.emailSent) return undefined;
     setOtpSecondsLeft(twoFactorChallenge.expiresInSeconds || 300);
     const interval = window.setInterval(() => {
       setOtpSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
@@ -178,26 +182,39 @@ export default function LoginPage() {
         throw new Error(msg);
       }
 
-      if (data?.requiresTwoFactor && data?.challengeToken) {
+      if ((data?.requiresTwoFactor || data?.requires2FA) && (data?.challengeToken || data?.challengeId)) {
         const hasLinkedTotp = Boolean(data.totpEnabled || data.hasTotp);
-        const resolvedChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' =
-          hasLinkedTotp || data.channel === 'TOTP' || data.method === 'TOTP'
-            ? 'TOTP'
-            : data.channel === 'SMS_WHATSAPP' || data.method === 'SMS_WHATSAPP'
-              ? 'SMS_WHATSAPP'
-              : 'EMAIL';
+        const resolvedDefault: 'AUTHENTICATOR_APP' | 'EMAIL_OTP' =
+          data.defaultMethod === 'AUTHENTICATOR_APP' || (hasLinkedTotp && data.channel === 'TOTP')
+            ? 'AUTHENTICATOR_APP'
+            : 'EMAIL_OTP';
+        const resolvedAvailable: Array<'AUTHENTICATOR_APP' | 'EMAIL_OTP' | 'RECOVERY_CODE'> =
+          Array.isArray(data.availableMethods) && data.availableMethods.length > 0
+            ? data.availableMethods
+            : hasLinkedTotp
+              ? [resolvedDefault, resolvedDefault === 'AUTHENTICATOR_APP' ? 'EMAIL_OTP' : 'AUTHENTICATOR_APP', 'RECOVERY_CODE']
+              : ['EMAIL_OTP', 'RECOVERY_CODE'];
+        const emailAlreadySent =
+          typeof data.emailSent === 'boolean' ? data.emailSent : resolvedDefault === 'EMAIL_OTP';
+        const token = data.challengeToken || data.challengeId;
+
         setTwoFactorChallenge({
-          challengeToken: data.challengeToken,
-          channel: resolvedChannel,
-          maskedEmail: data.maskedDestination || data.maskedEmail || 'your verified contact',
+          challengeToken: token,
+          defaultMethod: resolvedDefault,
+          availableMethods: resolvedAvailable,
+          channel: resolvedDefault === 'AUTHENTICATOR_APP' ? 'TOTP' : 'EMAIL',
+          maskedEmail: data.maskedDestination || data.maskedEmail || 'your verified email',
           method: data.method || 'EMAIL_OTP',
           hasTotp: hasLinkedTotp,
+          emailSent: emailAlreadySent,
           expiresInSeconds: Number(data.expiresInSeconds) || 300,
           deliveryMode: data.deliveryMode,
         });
-        setUseFallbackCodeMode(hasLinkedTotp || resolvedChannel === 'TOTP');
+        setActive2faMethod(resolvedDefault);
         setOtpCode('');
-        setOtpTimerEpoch((prev) => prev + 1);
+        if (emailAlreadySent) {
+          setOtpTimerEpoch((prev) => prev + 1);
+        }
         setResendNotice(null);
         return;
       }
@@ -222,6 +239,7 @@ export default function LoginPage() {
         body: JSON.stringify({
           challengeToken: twoFactorChallenge.challengeToken,
           code: otpCode.trim(),
+          method: active2faMethod,
         }),
       });
       const data = await response.json().catch(() => null);
@@ -242,10 +260,11 @@ export default function LoginPage() {
     }
   };
 
-  const handleResendOtp = async () => {
+  const handleResendOtp = async (switchToEmail = false) => {
     if (!twoFactorChallenge) return;
     setError(null);
     setResendNotice(null);
+    setIsSendingEmailOtp(true);
     try {
       const res = await fetch('/api/auth/resend-otp', {
         method: 'POST',
@@ -253,24 +272,46 @@ export default function LoginPage() {
         body: JSON.stringify({ challengeToken: twoFactorChallenge.challengeToken }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.message || 'Could not resend OTP');
+      if (!res.ok) throw new Error(data?.message || 'Could not send email verification code.');
       setTwoFactorChallenge((prev) =>
         prev
           ? {
               ...prev,
+              channel: 'EMAIL',
+              emailSent: true,
               maskedEmail: data?.maskedDestination || data?.maskedEmail || prev.maskedEmail,
               expiresInSeconds: Number(data?.expiresInSeconds) || 300,
               deliveryMode: data?.deliveryMode ?? prev.deliveryMode,
             }
           : prev,
       );
+      if (switchToEmail) {
+        setActive2faMethod('EMAIL_OTP');
+      }
       setOtpCode('');
       setOtpSecondsLeft(Number(data?.expiresInSeconds) || 300);
       setOtpTimerEpoch((prev) => prev + 1);
-      setResendNotice('A new 6-digit verification code has been sent to your email.');
+      setResendNotice(
+        switchToEmail
+          ? `A 6-digit verification code has been sent to ${data?.maskedEmail || twoFactorChallenge.maskedEmail}.`
+          : 'A new 6-digit verification code has been sent to your email.',
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not resend OTP.');
+      setError(err instanceof Error ? err.message : 'Could not send email verification code.');
+    } finally {
+      setIsSendingEmailOtp(false);
     }
+  };
+
+  const handleSwitch2faMethod = (next: 'AUTHENTICATOR_APP' | 'EMAIL_OTP' | 'RECOVERY_CODE') => {
+    if (!twoFactorChallenge) return;
+    setError(null);
+    setOtpCode('');
+    if (next === 'EMAIL_OTP' && !twoFactorChallenge.emailSent) {
+      void handleResendOtp(true);
+      return;
+    }
+    setActive2faMethod(next);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -479,52 +520,19 @@ export default function LoginPage() {
             {/* Form or 2FA Step */}
             {twoFactorChallenge ? (
               <form onSubmit={handleVerifyOtpSubmit} className="space-y-3.5" data-testid="two-factor-form">
-                {twoFactorChallenge.hasTotp && (
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 p-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUseFallbackCodeMode(true);
-                        setOtpCode('');
-                        setError(null);
-                      }}
-                      className={`rounded-lg py-2 px-2.5 font-bold transition-all ${
-                        useFallbackCodeMode
-                          ? 'bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                      }`}
-                    >
-                      Authenticator App (TOTP)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUseFallbackCodeMode(false);
-                        setOtpCode('');
-                        setError(null);
-                      }}
-                      className={`rounded-lg py-2 px-2.5 font-bold transition-all ${
-                        !useFallbackCodeMode
-                          ? 'bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                      }`}
-                    >
-                      Email OTP (Fallback)
-                    </button>
-                  </div>
-                )}
-
                 <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-[#EFF6FF] dark:bg-blue-950/40 p-3.5 text-xs space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-black text-[#0B1E3B] dark:text-blue-200 flex items-center gap-1.5">
                       <ShieldCheck className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
                       <span>
-                        {useFallbackCodeMode && twoFactorChallenge.hasTotp
+                        {active2faMethod === 'AUTHENTICATOR_APP'
                           ? 'Authenticator App Verification'
-                          : 'Two-Factor Verification Required'}
+                          : active2faMethod === 'RECOVERY_CODE'
+                            ? 'Emergency Recovery Code'
+                            : 'Email Two-Factor Verification'}
                       </span>
                     </p>
-                    {!useFallbackCodeMode && (
+                    {active2faMethod === 'EMAIL_OTP' && twoFactorChallenge.emailSent && (
                       <span
                         data-testid="otp-countdown-timer"
                         className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-black ${
@@ -540,18 +548,18 @@ export default function LoginPage() {
                     )}
                   </div>
                   <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {useFallbackCodeMode ? (
+                    {active2faMethod === 'AUTHENTICATOR_APP' ? (
                       <>
-                        Open <strong>Google Authenticator, Authy, Microsoft Authenticator, or 1Password</strong> and enter the live 6-digit code (or a 1-time recovery code).
+                        Enter the 6-digit code from your <strong>Authenticator App</strong> (Google Authenticator, Authy, Microsoft Authenticator, or 1Password).
                       </>
-                    ) : twoFactorChallenge.channel === 'SMS_WHATSAPP' ? (
+                    ) : active2faMethod === 'RECOVERY_CODE' ? (
                       <>
-                        Enter the 6-digit verification code sent via SMS / WhatsApp to{' '}
-                        <strong>{twoFactorChallenge.maskedEmail}</strong>.
+                        Enter one of your unused <strong>Emergency Recovery Codes</strong> (format{' '}
+                        <code className="font-mono font-bold">XXXX-XXXX</code>). Each recovery code works once.
                       </>
                     ) : (
                       <>
-                        Enter the 6-digit verification code sent to <strong>{twoFactorChallenge.maskedEmail}</strong>.{' '}
+                        Enter the 6-digit code sent to <strong>{twoFactorChallenge.maskedEmail}</strong>.{' '}
                         <span className="font-semibold text-[#1D4ED8] dark:text-blue-300">
                           Valid for 5 minutes (single use).
                         </span>
@@ -560,26 +568,29 @@ export default function LoginPage() {
                   </p>
                 </div>
 
-                {otpSecondsLeft === 0 && !useFallbackCodeMode && (
+                {active2faMethod === 'EMAIL_OTP' && twoFactorChallenge.emailSent && otpSecondsLeft === 0 && (
                   <div
                     className="rounded-xl border border-amber-300 dark:border-amber-800 bg-[#FFFBEB] dark:bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200"
                     data-testid="otp-expired-banner"
                   >
-                    Verification code expired (valid for 5 minutes). Click <strong>Resend Code</strong> below to receive a fresh 6-digit code.
+                    Verification code expired (valid for 5 minutes). Click <strong>Resend Email Code</strong> below to receive a fresh 6-digit code.
                   </div>
                 )}
 
-                {twoFactorChallenge.deliveryMode === 'DEV_CONSOLE' && !useFallbackCodeMode && (
-                  <div
-                    className="rounded-xl border border-amber-300 dark:border-amber-800 bg-[#FFFBEB] dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
-                    data-testid="dev-console-otp-banner"
-                  >
-                    Local Dev Mode: Check your <strong>API server terminal</strong> for the 6-digit OTP code.
-                  </div>
-                )}
+                {active2faMethod === 'EMAIL_OTP' &&
+                  twoFactorChallenge.emailSent &&
+                  twoFactorChallenge.deliveryMode === 'DEV_CONSOLE' && (
+                    <div
+                      className="rounded-xl border border-amber-300 dark:border-amber-800 bg-[#FFFBEB] dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+                      data-testid="dev-console-otp-banner"
+                    >
+                      Local Dev Mode: Check your <strong>API server terminal</strong> for the 6-digit OTP code.
+                    </div>
+                  )}
 
-                {/* Single unified green confirmation banner (Resend message overrides default sent notice) */}
-                {!useFallbackCodeMode &&
+                {/* Single unified green confirmation banner (ONLY in Email OTP mode when an email was sent) */}
+                {active2faMethod === 'EMAIL_OTP' &&
+                  twoFactorChallenge.emailSent &&
                   (resendNotice ||
                     twoFactorChallenge.deliveryMode === 'RESEND' ||
                     twoFactorChallenge.deliveryMode === 'SMTP') && (
@@ -596,73 +607,115 @@ export default function LoginPage() {
 
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300" htmlFor="otpCode">
-                    {useFallbackCodeMode ? 'Authenticator App (TOTP) or Recovery Code' : '6-Digit Verification Code'}
+                    {active2faMethod === 'AUTHENTICATOR_APP'
+                      ? '6-Digit Authenticator App Code'
+                      : active2faMethod === 'RECOVERY_CODE'
+                        ? 'Emergency Recovery Code'
+                        : '6-Digit Email Verification Code'}
                   </label>
                   <input
                     id="otpCode"
                     type="text"
-                    inputMode={useFallbackCodeMode ? 'text' : 'numeric'}
+                    inputMode={active2faMethod === 'RECOVERY_CODE' ? 'text' : 'numeric'}
                     autoComplete="one-time-code"
                     autoFocus
                     required
+                    maxLength={active2faMethod === 'RECOVERY_CODE' ? 12 : 6}
                     value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder={useFallbackCodeMode ? '123456 or XXXX-XXXX' : '123456'}
-                    disabled={isLoading}
+                    onChange={(e) =>
+                      setOtpCode(
+                        active2faMethod === 'RECOVERY_CODE'
+                          ? e.target.value.toUpperCase()
+                          : e.target.value.replace(/\D/g, '').slice(0, 6),
+                      )
+                    }
+                    placeholder={active2faMethod === 'RECOVERY_CODE' ? 'XXXX-XXXX' : '000000'}
+                    disabled={isLoading || isSendingEmailOtp}
                     className="w-full h-12 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/70 text-center font-mono text-lg font-black tracking-[0.25em] text-slate-900 dark:text-white focus:border-[#1D4ED8] focus:ring-2 focus:ring-blue-600/20"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  disabled={isLoading || otpCode.trim().length < 6}
+                  disabled={isLoading || isSendingEmailOtp || otpCode.trim().length < 6}
                   className="w-full h-11 sm:h-12 rounded-xl bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] hover:brightness-110 text-white font-bold text-sm shadow-md transition-all disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span>{isLoading ? 'Verifying 2FA Code...' : 'Verify & Sign In'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                {/* Method Switcher Links Based on availableMethods */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 p-2.5 space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {twoFactorChallenge.availableMethods.includes('AUTHENTICATOR_APP') &&
+                      active2faMethod !== 'AUTHENTICATOR_APP' && (
+                        <button
+                          type="button"
+                          data-testid="switch-to-totp-btn"
+                          disabled={isSendingEmailOtp}
+                          onClick={() => handleSwitch2faMethod('AUTHENTICATOR_APP')}
+                          className="font-bold text-[#1D4ED8] dark:text-blue-400 hover:underline text-left"
+                        >
+                          Use Authenticator App instead
+                        </button>
+                      )}
+
+                    {twoFactorChallenge.availableMethods.includes('EMAIL_OTP') &&
+                      active2faMethod !== 'EMAIL_OTP' && (
+                        <button
+                          type="button"
+                          data-testid="switch-to-email-otp-btn"
+                          disabled={isSendingEmailOtp}
+                          onClick={() => handleSwitch2faMethod('EMAIL_OTP')}
+                          className="font-bold text-[#1D4ED8] dark:text-blue-400 hover:underline text-left disabled:opacity-60"
+                        >
+                          {isSendingEmailOtp
+                            ? 'Sending 6-digit code to email...'
+                            : 'Send 6-digit code to my email instead'}
+                        </button>
+                      )}
+
+                    {active2faMethod === 'EMAIL_OTP' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResendOtp(false)}
+                        disabled={isSendingEmailOtp}
+                        data-testid="resend-otp-btn"
+                        className="font-bold text-[#1D4ED8] dark:text-blue-400 hover:underline disabled:opacity-60"
+                      >
+                        {isSendingEmailOtp ? 'Sending...' : 'Resend Email Code'}
+                      </button>
+                    )}
+
+                    {twoFactorChallenge.availableMethods.includes('RECOVERY_CODE') &&
+                      active2faMethod !== 'RECOVERY_CODE' && (
+                        <button
+                          type="button"
+                          data-testid="toggle-totp-recovery-btn"
+                          disabled={isSendingEmailOtp}
+                          onClick={() => handleSwitch2faMethod('RECOVERY_CODE')}
+                          className="font-semibold text-slate-700 hover:text-[#1D4ED8] dark:text-slate-300 underline-offset-2 hover:underline"
+                        >
+                          Use an Emergency Recovery Code
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs pt-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       setTwoFactorChallenge(null);
-                      setUseFallbackCodeMode(false);
+                      setActive2faMethod('EMAIL_OTP');
                       setOtpCode('');
                       setError(null);
+                      setResendNotice(null);
                     }}
                     className="font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400"
                   >
                     ← Back to Sign In
                   </button>
-
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUseFallbackCodeMode((prev) => !prev);
-                        setOtpCode('');
-                        setError(null);
-                      }}
-                      data-testid="toggle-totp-recovery-btn"
-                      className="font-semibold text-slate-700 hover:text-[#1D4ED8] dark:text-slate-300 underline-offset-2 hover:underline"
-                    >
-                      {useFallbackCodeMode
-                        ? 'Use Email / SMS Code'
-                        : twoFactorChallenge.hasTotp
-                          ? 'Use Authenticator / Recovery Code'
-                          : 'Use Recovery Code'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleResendOtp}
-                      data-testid="resend-otp-btn"
-                      className="font-bold text-[#1D4ED8] hover:underline"
-                    >
-                      Resend Code
-                    </button>
-                  </div>
                 </div>
               </form>
             ) : (

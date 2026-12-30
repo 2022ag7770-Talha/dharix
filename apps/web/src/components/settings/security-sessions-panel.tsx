@@ -196,6 +196,27 @@ export function SecuritySessionsPanel() {
     },
   });
 
+  const preferredMethodMutation = useMutation({
+    mutationFn: (method: 'EMAIL_OTP' | 'AUTHENTICATOR_APP') =>
+      resources.authSetPreferredTwoFactorMethod(method),
+    onSuccess: (res) => {
+      setFeedback({
+        type: 'success',
+        text:
+          res.preferredTwoFactorMethod === 'AUTHENTICATOR_APP'
+            ? 'Default login verification set to Authenticator App (TOTP). Logins will prompt directly for your 6-digit app code without sending emails.'
+            : 'Default login verification set to Email OTP. A fresh 6-digit code will be sent via Resend on login.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['auth-security-profile'] });
+    },
+    onError: (err: { response?: { data?: { message?: string } }; message?: string }) => {
+      setFeedback({
+        type: 'error',
+        text: err?.response?.data?.message || err?.message || 'Could not update default login verification method.',
+      });
+    },
+  });
+
   const toggle2faMutation = useMutation({
     mutationFn: (payload: {
       enabled: boolean;
@@ -282,6 +303,10 @@ export function SecuritySessionsPanel() {
 
   const profile = profileQuery.data;
   const isTotpLinked = Boolean(profile?.totpEnabled || profile?.hasTotpConfigured);
+  const preferredMethod: 'EMAIL_OTP' | 'AUTHENTICATOR_APP' =
+    profile?.preferredTwoFactorMethod === 'AUTHENTICATOR_APP' && isTotpLinked
+      ? 'AUTHENTICATOR_APP'
+      : 'EMAIL_OTP';
   const pwdStrength = evaluatePasswordStrength(newPassword);
 
   return (
@@ -599,6 +624,103 @@ export function SecuritySessionsPanel() {
                 </button>
               </form>
             )}
+          </div>
+        )}
+
+        {/* Default Login Verification Method Selector (Authenticator App vs. Email OTP) */}
+        {profile && (profile.twoFactorEnforced || profile.twoFactorEnabled || isTotpLinked) && (
+          <div
+            data-testid="preferred-2fa-method-card"
+            className="rounded-xl border border-[#1D4ED8]/25 bg-gradient-to-r from-[#EFF6FF]/70 to-transparent dark:from-blue-950/30 p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-black text-[#0B1E3B] dark:text-blue-200 flex items-center gap-1.5">
+                  <ShieldCheck className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
+                  <span>Default Login Verification Method</span>
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Choose which 2FA prompt appears first when you sign in. You can always switch methods on the login screen.
+                </p>
+              </div>
+              {preferredMethodMutation.isPending && (
+                <span className="text-xs font-bold text-[#1D4ED8] dark:text-blue-300">Saving...</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <button
+                type="button"
+                data-testid="prefer-authenticator-btn"
+                disabled={!isTotpLinked || preferredMethodMutation.isPending}
+                onClick={() => {
+                  if (preferredMethod !== 'AUTHENTICATOR_APP') {
+                    preferredMethodMutation.mutate('AUTHENTICATOR_APP');
+                  }
+                }}
+                className={`text-left rounded-xl border p-3.5 transition-all flex items-start gap-3 ${
+                  preferredMethod === 'AUTHENTICATOR_APP'
+                    ? 'border-[#1D4ED8] bg-white dark:bg-slate-900 ring-2 ring-[#1D4ED8]/20 shadow-xs'
+                    : 'border-border bg-background/80 hover:border-[#1D4ED8]/50'
+                } disabled:opacity-55 disabled:cursor-not-allowed`}
+              >
+                <span
+                  className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    preferredMethod === 'AUTHENTICATOR_APP'
+                      ? 'border-[#1D4ED8]'
+                      : 'border-slate-400'
+                  }`}
+                >
+                  {preferredMethod === 'AUTHENTICATOR_APP' && (
+                    <span className="h-2 w-2 rounded-full bg-[#1D4ED8]" />
+                  )}
+                </span>
+                <div className="space-y-0.5">
+                  <p className="font-black text-foreground flex items-center gap-1.5">
+                    <span>Authenticator App (Offline, Instant)</span>
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {isTotpLinked
+                      ? 'Prompts directly for your 6-digit TOTP code without sending login emails.'
+                      : 'Link an Authenticator App below first to enable this option.'}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="prefer-email-otp-btn"
+                disabled={preferredMethodMutation.isPending}
+                onClick={() => {
+                  if (preferredMethod !== 'EMAIL_OTP') {
+                    preferredMethodMutation.mutate('EMAIL_OTP');
+                  }
+                }}
+                className={`text-left rounded-xl border p-3.5 transition-all flex items-start gap-3 ${
+                  preferredMethod === 'EMAIL_OTP'
+                    ? 'border-[#1D4ED8] bg-white dark:bg-slate-900 ring-2 ring-[#1D4ED8]/20 shadow-xs'
+                    : 'border-border bg-background/80 hover:border-[#1D4ED8]/50'
+                } disabled:opacity-55`}
+              >
+                <span
+                  className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    preferredMethod === 'EMAIL_OTP'
+                      ? 'border-[#1D4ED8]'
+                      : 'border-slate-400'
+                  }`}
+                >
+                  {preferredMethod === 'EMAIL_OTP' && (
+                    <span className="h-2 w-2 rounded-full bg-[#1D4ED8]" />
+                  )}
+                </span>
+                <div className="space-y-0.5">
+                  <p className="font-black text-foreground">Email OTP (6-digit code via Resend)</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Sends a fresh single-use 5-minute 6-digit verification code to your email on every login.
+                  </p>
+                </div>
+              </button>
+            </div>
           </div>
         )}
 

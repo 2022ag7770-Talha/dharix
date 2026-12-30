@@ -51,15 +51,22 @@ export interface RequestMeta {
   userAgent?: string | null;
 }
 
+export type TwoFactorVerifyMethod = 'AUTHENTICATOR_APP' | 'EMAIL_OTP' | 'RECOVERY_CODE';
+
 export interface TwoFactorChallengeResult {
   requiresTwoFactor: true;
+  requires2FA: true;
   challengeToken: string;
+  challengeId: string;
+  defaultMethod: 'AUTHENTICATOR_APP' | 'EMAIL_OTP';
+  availableMethods: TwoFactorVerifyMethod[];
   channel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP';
   method: string;
   maskedEmail: string;
   maskedDestination: string;
   hasTotp: boolean;
   totpEnabled?: boolean;
+  emailSent: boolean;
   expiresInSeconds: number;
   deliveryMode?: string;
 }
@@ -1091,6 +1098,7 @@ export class AuthService {
         twoFactorEnabled: true,
         twoFactorMethod: true,
         twoFactorChannel: true,
+        preferredTwoFactorMethod: true,
         totpEnabled: true,
         totpSecret: true,
       },
@@ -1099,21 +1107,77 @@ export class AuthService {
 
     const effectiveSuperAdmin = Boolean(dbUser.isSuperAdmin && isMasterSuperAdminEmail(dbUser.email));
     const isPlatformMandatory2fa = effectiveSuperAdmin || Boolean(dbUser.isDharixManager);
-    const hasLinkedTotp = Boolean(dbUser.totpSecret && (dbUser.totpEnabled || dbUser.twoFactorMethod === 'BOTH' || dbUser.twoFactorMethod === 'TOTP'));
+    const hasLinkedTotp = Boolean(
+      dbUser.totpSecret && (dbUser.totpEnabled || dbUser.twoFactorMethod === 'BOTH' || dbUser.twoFactorMethod === 'TOTP'),
+    );
     const requires2fa = isPlatformMandatory2fa || Boolean(dbUser.twoFactorEnabled) || hasLinkedTotp;
 
     if (requires2fa) {
       const now = new Date();
-      const otpCode = randomInt(100000, 999999).toString();
       const challengeToken = randomUUID();
-      const ttlMinutes = 5;
-      const expiresAt = new Date(now.getTime() + 5 * 60 * 1000);
-      const codeHash = hashOtpWithSecret(otpCode, challengeToken);
-
-      // Email-only 2FA delivery via Resend HTTP API
       const deliveryChannel: 'EMAIL' = 'EMAIL';
       const deliveryDestination = dbUser.email.trim().toLowerCase();
       const maskedDestination = maskEmail(deliveryDestination);
+      const actorRole = effectiveSuperAdmin
+        ? 'SUPER_ADMIN'
+        : dbUser.isDharixManager
+          ? 'DHARIX_MANAGER'
+          : user.activeRole?.name || 'STAFF';
+
+      const useAuthenticatorByDefault =
+        hasLinkedTotp && dbUser.preferredTwoFactorMethod === 'AUTHENTICATOR_APP';
+
+      // Case A: User has Authenticator App linked & set as preferred -> DO NOT send Resend email OTP!
+      if (useAuthenticatorByDefault) {
+        const challengeExpiry = new Date(now.getTime() + 10 * 60 * 1000);
+        const placeholderHash = `UNSENT_EMAIL_OTP:${randomUUID()}`;
+
+        await this.prisma.$transaction([
+          this.prisma.authOtpChallenge.updateMany({
+            where: {
+              userId: dbUser.id,
+              consumedAt: null,
+            },
+            data: { consumedAt: now },
+          }),
+          this.prisma.authOtpChallenge.create({
+            data: {
+              userId: dbUser.id,
+              challengeToken,
+              codeHash: placeholderHash,
+              method: 'AUTHENTICATOR_APP',
+              attempts: 0,
+              maxAttempts: 5,
+              expiresAt: challengeExpiry,
+              ipAddress: meta?.ipAddress || null,
+              userAgent: meta?.userAgent?.slice(0, 300) || null,
+            },
+          }),
+        ]);
+
+        return {
+          requiresTwoFactor: true,
+          requires2FA: true,
+          challengeToken,
+          challengeId: challengeToken,
+          defaultMethod: 'AUTHENTICATOR_APP',
+          availableMethods: ['AUTHENTICATOR_APP', 'EMAIL_OTP', 'RECOVERY_CODE'],
+          channel: 'TOTP',
+          method: 'BOTH',
+          maskedEmail: maskedDestination,
+          maskedDestination,
+          hasTotp: true,
+          totpEnabled: true,
+          emailSent: false,
+          expiresInSeconds: 600,
+        };
+      }
+
+      // Case B: Preferred method is EMAIL_OTP (or TOTP not linked) -> dispatch fresh 6-digit 5-min Resend email OTP
+      const otpCode = randomInt(100000, 999999).toString();
+      const ttlMinutes = 5;
+      const expiresAt = new Date(now.getTime() + 5 * 60 * 1000);
+      const codeHash = hashOtpWithSecret(otpCode, challengeToken);
 
       await this.prisma.$transaction([
         // Immediately invalidate all previous unused OTPs and challenges for this user / normalized email
@@ -1137,7 +1201,7 @@ export class AuthService {
             userId: dbUser.id,
             challengeToken,
             codeHash,
-            method: dbUser.totpSecret ? 'BOTH' : 'EMAIL_OTP',
+            method: hasLinkedTotp ? 'BOTH' : 'EMAIL_OTP',
             attempts: 0,
             maxAttempts: 5,
             expiresAt,
@@ -1174,12 +1238,6 @@ export class AuthService {
         );
       }
 
-      const actorRole = effectiveSuperAdmin
-        ? 'SUPER_ADMIN'
-        : dbUser.isDharixManager
-          ? 'DHARIX_MANAGER'
-          : user.activeRole?.name || 'STAFF';
-
       await this.writeAuthAuditLog({
         businessId: user.activeBusinessId,
         actorUserId: dbUser.id,
@@ -1189,17 +1247,22 @@ export class AuthService {
         meta,
       });
 
-      const resolvedChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' = hasLinkedTotp ? 'TOTP' : deliveryChannel;
-
       return {
         requiresTwoFactor: true,
+        requires2FA: true,
         challengeToken,
-        channel: resolvedChannel,
+        challengeId: challengeToken,
+        defaultMethod: 'EMAIL_OTP',
+        availableMethods: hasLinkedTotp
+          ? ['EMAIL_OTP', 'AUTHENTICATOR_APP', 'RECOVERY_CODE']
+          : ['EMAIL_OTP', 'RECOVERY_CODE'],
+        channel: deliveryChannel,
         method: hasLinkedTotp ? 'BOTH' : 'EMAIL_OTP',
         maskedEmail: maskedDestination,
         maskedDestination,
         hasTotp: hasLinkedTotp,
         totpEnabled: hasLinkedTotp,
+        emailSent: true,
         expiresInSeconds: ttlMinutes * 60,
         deliveryMode: dispatch.mode,
       };
@@ -1224,7 +1287,12 @@ export class AuthService {
     return session;
   }
 
-  async verifyOtp(challengeToken: string, code: string, meta?: RequestMeta): Promise<LoginResult> {
+  async verifyOtp(
+    challengeToken: string,
+    code: string,
+    meta?: RequestMeta,
+    requestedMethod?: TwoFactorVerifyMethod,
+  ): Promise<LoginResult> {
     const cleanCode = String(code || '').trim();
     if (!challengeToken || !cleanCode) {
       throw new BadRequestException('Verification token and code are required');
@@ -1288,13 +1356,29 @@ export class AuthService {
         ? 'DHARIX_MANAGER'
         : 'COMPANY_OWNER';
 
-    // 1. Check 6-digit Email/Phone OTP via HMAC-SHA256 + timingSafeEqual
+    const emailCodeWasSent = !challenge.codeHash.startsWith('UNSENT_EMAIL_OTP:');
+    const hasLinkedTotp = Boolean(
+      dbUser.totpSecret && (dbUser.totpEnabled || dbUser.twoFactorMethod === 'BOTH' || dbUser.twoFactorMethod === 'TOTP'),
+    );
+
+    if (requestedMethod === 'EMAIL_OTP' && !emailCodeWasSent) {
+      throw new BadRequestException('No email verification code has been sent yet. Click "Send 6-digit code to my email instead" first.');
+    }
+    if (requestedMethod === 'AUTHENTICATOR_APP' && !hasLinkedTotp) {
+      throw new BadRequestException('Authenticator App is not linked to this account.');
+    }
+
+    const allowEmailCheck = !requestedMethod || requestedMethod === 'EMAIL_OTP';
+    const allowTotpCheck = !requestedMethod || requestedMethod === 'AUTHENTICATOR_APP';
+    const allowRecoveryCheck = !requestedMethod || requestedMethod === 'RECOVERY_CODE';
+
+    // 1. Check 6-digit Email OTP via HMAC-SHA256 + timingSafeEqual (only when an email code was sent)
     let verifiedBy: 'EMAIL_OTP' | 'TOTP' | 'RECOVERY_CODE' | null = null;
-    if (verifyOtpWithSecret(cleanCode, challenge.codeHash, challengeToken)) {
+    if (allowEmailCheck && emailCodeWasSent && verifyOtpWithSecret(cleanCode, challenge.codeHash, challengeToken)) {
       verifiedBy = 'EMAIL_OTP';
     }
     // 2. Check RFC 6238 Authenticator App TOTP via otplib (±1 time-step tolerance)
-    if (!verifiedBy && dbUser.totpSecret && (dbUser.totpEnabled || dbUser.twoFactorMethod === 'BOTH' || dbUser.twoFactorMethod === 'TOTP')) {
+    if (!verifiedBy && allowTotpCheck && hasLinkedTotp && dbUser.totpSecret) {
       try {
         const plainSecret = decryptSecret(dbUser.totpSecret);
         const totpResult = verifySync({
@@ -1311,7 +1395,12 @@ export class AuthService {
     }
     // 3. Check 8 One-Time Recovery Codes (consume on match)
     let matchedRecoveryIndex = -1;
-    if (!verifiedBy && Array.isArray(dbUser.twoFactorRecoveryCodes) && dbUser.twoFactorRecoveryCodes.length > 0) {
+    if (
+      !verifiedBy &&
+      allowRecoveryCheck &&
+      Array.isArray(dbUser.twoFactorRecoveryCodes) &&
+      dbUser.twoFactorRecoveryCodes.length > 0
+    ) {
       matchedRecoveryIndex = dbUser.twoFactorRecoveryCodes.findIndex((hashed) =>
         verifyOtpOrRecoveryCode(cleanCode, hashed, 'recovery'),
       );
@@ -1504,8 +1593,24 @@ export class AuthService {
       );
     }
 
+    const effectiveSuperAdmin = Boolean(
+      challenge.user.isSuperAdmin && isMasterSuperAdminEmail(challenge.user.email),
+    );
+    await this.writeAuthAuditLog({
+      actorUserId: challenge.user.id,
+      actorRole: effectiveSuperAdmin
+        ? 'SUPER_ADMIN'
+        : challenge.user.isDharixManager
+          ? 'DHARIX_MANAGER'
+          : 'COMPANY_OWNER',
+      action: 'LOGIN_2FA_SENT',
+      reason: `On-demand 6-digit Email 2FA code dispatched to ${maskedDest} (${dispatch.mode || 'RESEND'})`,
+      meta,
+    });
+
     return {
       resent: true,
+      emailSent: true,
       channel: deliveryChannel,
       maskedEmail: maskedDest,
       maskedDestination: maskedDest,
@@ -1533,6 +1638,7 @@ export class AuthService {
         twoFactorEnabled: true,
         twoFactorMethod: true,
         twoFactorChannel: true,
+        preferredTwoFactorMethod: true,
         totpEnabled: true,
         totpSecret: true,
         twoFactorRecoveryCodes: true,
@@ -1585,6 +1691,11 @@ export class AuthService {
         : user.twoFactorChannel || 'NONE',
       totpEnabled: Boolean(user.totpSecret && (user.totpEnabled || user.twoFactorMethod === 'BOTH' || user.twoFactorMethod === 'TOTP')),
       hasTotpConfigured: Boolean(user.totpSecret && (user.totpEnabled || user.twoFactorMethod === 'BOTH' || user.twoFactorMethod === 'TOTP')),
+      preferredTwoFactorMethod:
+        user.preferredTwoFactorMethod === 'AUTHENTICATOR_APP' &&
+        Boolean(user.totpSecret && (user.totpEnabled || user.twoFactorMethod === 'BOTH' || user.twoFactorMethod === 'TOTP'))
+          ? 'AUTHENTICATOR_APP'
+          : 'EMAIL_OTP',
       recoveryCodesRemaining: user.twoFactorRecoveryCodes?.length ?? 0,
       tokenVersion: user.tokenVersion,
       enforceSingleIp: strictIpLockEnabled,
@@ -1745,6 +1856,7 @@ export class AuthService {
         twoFactorEnabled: true,
         twoFactorMethod: 'BOTH',
         twoFactorChannel: 'TOTP',
+        preferredTwoFactorMethod: 'AUTHENTICATOR_APP',
         twoFactorRecoveryCodes: recovery.hashed,
       },
     });
@@ -1808,6 +1920,7 @@ export class AuthService {
         totpPendingSecret: null,
         twoFactorMethod: 'EMAIL_OTP',
         twoFactorChannel: keepMandatoryEmail2fa ? 'EMAIL' : 'NONE',
+        preferredTwoFactorMethod: 'EMAIL_OTP',
         twoFactorEnabled: keepMandatoryEmail2fa,
       },
     });
@@ -1823,7 +1936,59 @@ export class AuthService {
 
     return {
       totpEnabled: false,
+      preferredTwoFactorMethod: 'EMAIL_OTP' as const,
       twoFactorEnabled: keepMandatoryEmail2fa,
+    };
+  }
+
+  async setPreferredTwoFactorMethod(
+    userId: string,
+    method: 'EMAIL_OTP' | 'AUTHENTICATOR_APP',
+    meta?: RequestMeta,
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        isSuperAdmin: true,
+        isDharixManager: true,
+        totpEnabled: true,
+        totpSecret: true,
+        twoFactorMethod: true,
+        memberships: { where: { isActive: true }, take: 1, select: { businessId: true } },
+      },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const hasLinkedTotp = Boolean(
+      user.totpSecret && (user.totpEnabled || user.twoFactorMethod === 'BOTH' || user.twoFactorMethod === 'TOTP'),
+    );
+
+    if (method === 'AUTHENTICATOR_APP' && !hasLinkedTotp) {
+      throw new BadRequestException('Please link an Authenticator App first.');
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        preferredTwoFactorMethod: method,
+        twoFactorChannel: method === 'AUTHENTICATOR_APP' ? 'TOTP' : 'EMAIL',
+      },
+    });
+
+    const isMaster = Boolean(user.isSuperAdmin && isMasterSuperAdminEmail(user.email));
+    await this.writeAuthAuditLog({
+      businessId: user.memberships?.[0]?.businessId ?? null,
+      actorUserId: userId,
+      actorRole: isMaster ? 'SUPER_ADMIN' : user.isDharixManager ? 'DHARIX_MANAGER' : 'COMPANY_OWNER',
+      action: 'TWO_FACTOR_METHOD_UPDATED',
+      reason: `Default 2FA login method changed to ${method === 'AUTHENTICATOR_APP' ? 'Authenticator App (TOTP)' : 'Email OTP'} for ${user.email}`,
+      meta,
+    });
+
+    return {
+      preferredTwoFactorMethod: method,
     };
   }
 

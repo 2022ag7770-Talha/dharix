@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Request,
   UseGuards,
@@ -101,17 +102,36 @@ export class RegisterDto {
 }
 
 export class VerifyOtpDto {
+  @IsOptional()
   @IsString()
-  challengeToken!: string;
+  challengeToken?: string;
+
+  @IsOptional()
+  @IsString()
+  challengeId?: string;
 
   @IsString()
   @MinLength(6)
   code!: string;
+
+  @IsOptional()
+  @IsIn(['AUTHENTICATOR_APP', 'EMAIL_OTP', 'RECOVERY_CODE'])
+  method?: 'AUTHENTICATOR_APP' | 'EMAIL_OTP' | 'RECOVERY_CODE';
 }
 
 export class ResendOtpDto {
+  @IsOptional()
   @IsString()
-  challengeToken!: string;
+  challengeToken?: string;
+
+  @IsOptional()
+  @IsString()
+  challengeId?: string;
+}
+
+export class UpdatePreferredTwoFactorMethodDto {
+  @IsIn(['EMAIL_OTP', 'AUTHENTICATOR_APP'])
+  method!: 'EMAIL_OTP' | 'AUTHENTICATOR_APP';
 }
 
 export class ConfirmTotpDto {
@@ -268,14 +288,16 @@ export class AuthController {
   @Post('verify-otp')
   @HttpCode(HttpStatus.OK)
   async verifyOtp(@Request() req: AuthenticatedRequest, @Body() body: VerifyOtpDto) {
-    return this.authService.verifyOtp(body.challengeToken, body.code, extractMeta(req));
+    const token = body.challengeToken || body.challengeId || '';
+    return this.authService.verifyOtp(token, body.code, extractMeta(req), body.method);
   }
 
   @Throttle({ default: { limit: 5, ttl: 900_000 } })
   @Post('resend-otp')
   @HttpCode(HttpStatus.OK)
   async resendOtp(@Request() req: AuthenticatedRequest, @Body() body: ResendOtpDto) {
-    return this.authService.resendOtp(body.challengeToken, extractMeta(req));
+    const token = body.challengeToken || body.challengeId || '';
+    return this.authService.resendOtp(token, extractMeta(req));
   }
 
   @Post('refresh')
@@ -360,6 +382,16 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async disableTotp(@Request() req: AuthenticatedRequest, @Body() body: DisableTotpDto) {
     return this.authService.disableTotp(req.user.id, body?.currentPassword, extractMeta(req));
+  }
+
+  @Patch('2fa/preferred-method')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async setPreferredTwoFactorMethod(
+    @Request() req: AuthenticatedRequest,
+    @Body() body: UpdatePreferredTwoFactorMethodDto,
+  ) {
+    return this.authService.setPreferredTwoFactorMethod(req.user.id, body.method, extractMeta(req));
   }
 
   @Post('2fa/toggle')

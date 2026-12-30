@@ -90,7 +90,8 @@ export class AppPrismaService extends PrismaClient implements OnModuleInit {
       await this.$executeRawUnsafe(`
         ALTER TABLE "users"
           ADD COLUMN IF NOT EXISTS "totpEnabled" BOOLEAN NOT NULL DEFAULT false,
-          ADD COLUMN IF NOT EXISTS "totpPendingSecret" TEXT;
+          ADD COLUMN IF NOT EXISTS "totpPendingSecret" TEXT,
+          ADD COLUMN IF NOT EXISTS "preferredTwoFactorMethod" TEXT NOT NULL DEFAULT 'EMAIL_OTP';
       `);
     } catch (err) {
       this.logger.warn(

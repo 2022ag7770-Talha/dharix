@@ -123,6 +123,7 @@ model User {
   twoFactorEnabled         Boolean   @default(false)
   twoFactorMethod          String    @default("EMAIL_OTP") // EMAIL_OTP | TOTP | BOTH
   twoFactorChannel         String    @default("NONE") // EMAIL | SMS_WHATSAPP | TOTP | NONE
+  preferredTwoFactorMethod String    @default("EMAIL_OTP") // EMAIL_OTP | AUTHENTICATOR_APP
   totpEnabled              Boolean   @default(false)
   totpSecret               String?
   totpPendingSecret        String?

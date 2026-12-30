@@ -2428,6 +2428,7 @@ export const resources = {
         twoFactorEnabled: boolean;
         twoFactorMethod: string;
         twoFactorChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' | 'NONE' | string;
+        preferredTwoFactorMethod?: 'EMAIL_OTP' | 'AUTHENTICATOR_APP';
         totpEnabled?: boolean;
         hasTotpConfigured: boolean;
         recoveryCodesRemaining: number;
@@ -2474,9 +2475,13 @@ export const resources = {
       .then((res) => res.data),
   authDisableTotp: (currentPassword?: string) =>
     api
-      .post<{ totpEnabled: boolean; twoFactorEnabled: boolean }>('/auth/totp/disable', {
+      .post<{ totpEnabled: boolean; preferredTwoFactorMethod?: 'EMAIL_OTP' | 'AUTHENTICATOR_APP'; twoFactorEnabled: boolean }>('/auth/totp/disable', {
         ...(currentPassword ? { currentPassword } : {}),
       })
+      .then((res) => res.data),
+  authSetPreferredTwoFactorMethod: (method: 'EMAIL_OTP' | 'AUTHENTICATOR_APP') =>
+    api
+      .patch<{ preferredTwoFactorMethod: 'EMAIL_OTP' | 'AUTHENTICATOR_APP' }>('/auth/2fa/preferred-method', { method })
       .then((res) => res.data),
   authConfirmTotp: (secret: string, code: string) =>
     api
