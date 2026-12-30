@@ -819,8 +819,17 @@ export class AuthService {
       });
 
       if (prevSessionId) {
-        void this.writeAuthAuditLog({
+        const companyForAudit =
+          activeMembership?.businessId && typeof this.prisma.company?.findUnique === 'function'
+            ? await this.prisma.company.findUnique({
+                where: { businessId: activeMembership.businessId },
+                select: { id: true, stores: { where: { isActive: true }, take: 1, select: { id: true } } },
+              })
+            : null;
+        await this.writeAuthAuditLog({
           businessId: activeMembership?.businessId || null,
+          companyId: companyForAudit?.id ?? null,
+          storeId: requestedStoreId ?? companyForAudit?.stores?.[0]?.id ?? null,
           actorUserId: fullUser.id,
           actorRole: platformRole ?? activeMembership?.role?.name ?? 'STAFF',
           action: 'SESSION_REPLACED',
@@ -2497,10 +2506,23 @@ export class AuthService {
       throw err;
     }
 
-    return this.buildSessionResponse(result.user.id, result.business.id, result.initialStore.id, {
+    const session = await this.buildSessionResponse(result.user.id, result.business.id, result.initialStore.id, {
       ...meta,
       rotateActiveSession: true,
     });
+
+    await this.writeAuthAuditLog({
+      businessId: session.user.activeBusinessId,
+      companyId: session.user.company?.id ?? null,
+      storeId: session.user.activeStoreId ?? null,
+      actorUserId: session.user.id,
+      actorRole: session.user.storeRole ?? 'COMPANY_OWNER',
+      action: 'LOGIN_SUCCESS',
+      reason: `Registered and signed in as ${session.user.email} (${companyName})`,
+      meta,
+    });
+
+    return session;
   }
 
   async refreshTokens(token: string, meta?: RequestMeta) {

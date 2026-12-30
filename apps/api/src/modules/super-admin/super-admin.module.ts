@@ -2564,6 +2564,454 @@ export class SuperAdminService {
     await this.assertManagerAssignedToCompany(actorUserId, companyId, isSuperAdmin);
     return this.updateCompanyPlan(companyId, { extendTrialDays: Math.min(30, Math.max(1, extendDays)) });
   }
+
+  private parseDeviceSummary(ua?: string | null): string {
+    if (!ua || !ua.trim()) return 'API / Browser';
+    const browser = ua.includes('Edg/')
+      ? 'Edge'
+      : ua.includes('OPR/') || ua.includes('Opera')
+        ? 'Opera'
+        : ua.includes('Chrome/') && !ua.includes('Edg/')
+          ? 'Chrome'
+          : ua.includes('Firefox/')
+            ? 'Firefox'
+            : ua.includes('Safari/') && !ua.includes('Chrome/')
+              ? 'Safari'
+              : ua.includes('DharixWeb')
+                ? 'Web Browser'
+                : 'Browser';
+    const os = ua.includes('Windows')
+      ? 'Windows'
+      : ua.includes('Mac OS X') || ua.includes('Macintosh')
+        ? 'macOS'
+        : ua.includes('Android')
+          ? 'Android'
+          : ua.includes('iPhone') || ua.includes('iPad')
+            ? 'iOS'
+            : ua.includes('Linux')
+              ? 'Linux'
+              : 'Desktop';
+    return `${browser} on ${os}`;
+  }
+
+  private resolveNormalizedUserRole(user: {
+    isSuperAdmin: boolean;
+    isDharixManager: boolean;
+    storeUsers?: Array<{ role: string }>;
+    memberships?: Array<{ role?: { name: string } | null }>;
+  }): 'SUPER_ADMIN' | 'DHARIX_MANAGER' | 'COMPANY_OWNER' | 'STORE_MANAGER' | 'SALESPERSON' {
+    if (user.isSuperAdmin) return 'SUPER_ADMIN';
+    if (user.isDharixManager) return 'DHARIX_MANAGER';
+    const suRole = user.storeUsers?.[0]?.role;
+    if (suRole === 'COMPANY_OWNER' || suRole === 'STORE_MANAGER' || suRole === 'SALESPERSON') {
+      return suRole;
+    }
+    const legacyName = (user.memberships?.[0]?.role?.name || '').toLowerCase();
+    if (legacyName === 'owner' || legacyName === 'admin') return 'COMPANY_OWNER';
+    if (legacyName.includes('manager')) return 'STORE_MANAGER';
+    return 'SALESPERSON';
+  }
+
+  private async writeSuperAdminSessionAuditLog(params: {
+    actorUserId?: string;
+    targetBusinessId?: string | null;
+    targetCompanyId?: string | null;
+    targetStoreId?: string | null;
+    entityType: string;
+    entityId: string;
+    reason: string;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+    metadata?: Record<string, unknown>;
+  }) {
+    if (typeof this.prisma.auditLog?.create !== 'function') return;
+    let businessId = params.targetBusinessId || null;
+    if (!businessId) {
+      const fallbackBiz = await this.prisma.business.findFirst({ select: { id: true } });
+      businessId = fallbackBiz?.id ?? null;
+    }
+    if (!businessId) return;
+
+    await this.prisma.auditLog.create({
+      data: {
+        businessId,
+        companyId: params.targetCompanyId ?? null,
+        storeId: params.targetStoreId ?? null,
+        actorUserId: params.actorUserId ?? null,
+        actorRole: 'SUPER_ADMIN',
+        action: 'SESSION_FORCE_REVOKED',
+        entityType: params.entityType,
+        entityId: params.entityId,
+        reason: params.reason,
+        ipAddress: params.ipAddress ?? null,
+        userAgent: params.userAgent?.slice(0, 300) ?? null,
+        metadata: (params.metadata ?? {}) as Prisma.InputJsonValue,
+      },
+    });
+  }
+
+  async listPlatformActiveSessions(
+    currentAdminUserId: string | undefined,
+    filters?: { search?: string; role?: string; companyId?: string },
+  ) {
+    const now = new Date();
+    const activeTokens = await this.prisma.refreshToken.findMany({
+      where: {
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: [{ lastUsedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const userIds = Array.from(new Set(activeTokens.map((t) => t.userId)));
+    const [users, allCompanies] = await Promise.all([
+      userIds.length > 0
+        ? this.prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              phoneNumber: true,
+              isSuperAdmin: true,
+              isDharixManager: true,
+              isActive: true,
+              tokenVersion: true,
+              activeSessionId: true,
+              lastLoginDevice: true,
+              lastLoginIp: true,
+              lastLoginAt: true,
+              storeUsers: {
+                where: { isActive: true },
+                orderBy: { createdAt: 'asc' },
+                include: {
+                  company: {
+                    select: {
+                      id: true,
+                      name: true,
+                      businessId: true,
+                      stores: { where: { isActive: true }, orderBy: { createdAt: 'asc' }, take: 1, select: { name: true, displayName: true, city: true } },
+                    },
+                  },
+                  store: { select: { id: true, name: true, displayName: true, city: true } },
+                },
+              },
+              memberships: {
+                where: { isActive: true },
+                orderBy: { createdAt: 'asc' },
+                include: {
+                  business: { select: { id: true, name: true } },
+                  role: { select: { name: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      this.prisma.company.findMany({
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+
+    const userById = new Map(users.map((u) => [u.id, u]));
+    const activeCountByUserId = new Map<string, number>();
+    for (const token of activeTokens) {
+      if (userById.has(token.userId)) {
+        activeCountByUserId.set(token.userId, (activeCountByUserId.get(token.userId) ?? 0) + 1);
+      }
+    }
+
+    const mapped = activeTokens
+      .map((rt) => {
+        const user = userById.get(rt.userId);
+        if (!user) return null;
+
+        const role = this.resolveNormalizedUserRole(user);
+        const isPlatform = role === 'SUPER_ADMIN' || role === 'DHARIX_MANAGER';
+        const primaryStoreUser = user.storeUsers?.[0] ?? null;
+        const primaryMembership = user.memberships?.[0] ?? null;
+        const company = primaryStoreUser?.company ?? null;
+        const assignedStore = primaryStoreUser?.store ?? null;
+        const fallbackStore = company?.stores?.[0] ?? null;
+
+        const companyId = isPlatform ? null : (company?.id ?? null);
+        const companyName = isPlatform
+          ? 'Dharix Platform'
+          : company?.name || primaryMembership?.business?.name || 'Unassigned Store';
+        const storeName = isPlatform
+          ? role === 'SUPER_ADMIN'
+            ? 'Platform Control'
+            : 'Regional Account Manager'
+          : assignedStore
+            ? assignedStore.displayName || assignedStore.name
+            : role === 'COMPANY_OWNER' && fallbackStore
+              ? `${fallbackStore.displayName || fallbackStore.name} (All Branches)`
+              : fallbackStore
+                ? fallbackStore.displayName || fallbackStore.name
+                : 'Primary Branch';
+        const branchCity = isPlatform ? null : (assignedStore?.city ?? fallbackStore?.city ?? null);
+        const ua = rt.userAgent || user.lastLoginDevice || null;
+
+        return {
+          sessionId: rt.id,
+          activeTokenSessionId: user.activeSessionId ?? null,
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          userPhone: user.phoneNumber ?? null,
+          role,
+          staffCode: isPlatform ? null : (primaryStoreUser?.storeStaffCode ?? null),
+          companyId,
+          companyName,
+          storeName,
+          branchCity,
+          deviceSummary: this.parseDeviceSummary(ua),
+          userAgent: ua,
+          ipAddress: rt.ipAddress || user.lastLoginIp || 'Unknown',
+          createdAt: rt.createdAt.toISOString(),
+          expiresAt: rt.expiresAt.toISOString(),
+          lastActiveAt: (rt.lastUsedAt || rt.createdAt).toISOString(),
+          activeSessionCountForUser: activeCountByUserId.get(user.id) ?? 1,
+          tokenVersion: user.tokenVersion,
+          isCurrentAdmin: Boolean(currentAdminUserId && user.id === currentAdminUserId),
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    // Global KPIs computed across ALL active sessions before search/role/company filtering
+    const anomaliesCount = Array.from(activeCountByUserId.values()).filter((count) => count > 1).length;
+    const summary = {
+      totalActiveSessions: mapped.length,
+      totalActiveUsersOnline: activeCountByUserId.size,
+      anomaliesCount,
+      singleBrowserLockEnabled: true,
+    };
+
+    // Apply optional filters
+    const rawRole = (filters?.role || '').trim().toUpperCase();
+    const roleFilterMap: Record<string, string> = {
+      OWNER: 'COMPANY_OWNER',
+      COMPANY_OWNER: 'COMPANY_OWNER',
+      MANAGER: 'STORE_MANAGER',
+      STORE_MANAGER: 'STORE_MANAGER',
+      CASHIER: 'SALESPERSON',
+      SALESPERSON: 'SALESPERSON',
+      SUPER_ADMIN: 'SUPER_ADMIN',
+      DHARIX_MANAGER: 'DHARIX_MANAGER',
+    };
+    const normalizedRoleFilter = rawRole && rawRole !== 'ALL' ? (roleFilterMap[rawRole] ?? rawRole) : '';
+    const companyFilter = (filters?.companyId || '').trim();
+    const searchQuery = (filters?.search || '').trim().toLowerCase();
+
+    const filtered = mapped.filter((item) => {
+      if (normalizedRoleFilter && item.role !== normalizedRoleFilter) return false;
+      if (companyFilter && companyFilter !== 'ALL') {
+        if (companyFilter === 'PLATFORM') {
+          if (item.companyId !== null) return false;
+        } else if (item.companyId !== companyFilter) {
+          return false;
+        }
+      }
+      if (searchQuery) {
+        const haystack = [
+          item.userName,
+          item.userEmail,
+          item.userPhone || '',
+          item.staffCode || '',
+          item.companyName,
+          item.storeName || '',
+          item.branchCity || '',
+          item.ipAddress,
+          item.deviceSummary,
+          item.role,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(searchQuery)) return false;
+      }
+      return true;
+    });
+
+    return {
+      summary,
+      companies: allCompanies,
+      sessions: filtered,
+    };
+  }
+
+  async revokePlatformSession(
+    sessionId: string,
+    actorUserId?: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const cleanId = String(sessionId || '').trim();
+    const tokenRow = await this.prisma.refreshToken.findFirst({
+      where: { id: cleanId },
+    });
+
+    let targetUserId: string | null = tokenRow?.userId ?? null;
+    if (!targetUserId) {
+      const userBySid = await this.prisma.user.findFirst({
+        where: { activeSessionId: cleanId },
+        select: { id: true },
+      });
+      targetUserId = userBySid?.id ?? null;
+    }
+
+    if (!targetUserId) {
+      throw new NotFoundException('Active session not found or already revoked.');
+    }
+
+    const targetUser = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      include: {
+        storeUsers: { where: { isActive: true }, take: 1, include: { company: { select: { id: true, businessId: true } } } },
+        memberships: { where: { isActive: true }, take: 1, select: { businessId: true } },
+      },
+    });
+    if (!targetUser) {
+      throw new NotFoundException('User associated with session not found.');
+    }
+
+    const now = new Date();
+    const prevSessionId = targetUser.activeSessionId;
+
+    const [updatedUser, revokedResult] = await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: targetUser.id },
+        data: {
+          tokenVersion: { increment: 1 },
+          activeSessionId: null,
+        },
+        select: { tokenVersion: true },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: {
+          userId: targetUser.id,
+          revokedAt: null,
+          ...(tokenRow ? { OR: [{ id: tokenRow.id }, { familyId: tokenRow.familyId || undefined }] } : {}),
+        },
+        data: { revokedAt: now },
+      }),
+    ]);
+
+    const targetBusinessId =
+      targetUser.storeUsers?.[0]?.company?.businessId ?? targetUser.memberships?.[0]?.businessId ?? null;
+    const targetCompanyId = targetUser.storeUsers?.[0]?.company?.id ?? null;
+    const targetStoreId = targetUser.storeUsers?.[0]?.storeId ?? null;
+
+    this.realtimeEvents?.emit({
+      type: 'session:revoked',
+      userId: targetUser.id,
+      revokedSessionId: prevSessionId,
+      businessId: targetBusinessId,
+      companyId: targetCompanyId,
+      scopes: ['session', 'audit', 'super-admin'],
+    });
+
+    await this.writeSuperAdminSessionAuditLog({
+      actorUserId,
+      targetBusinessId,
+      targetCompanyId,
+      targetStoreId,
+      entityType: 'UserSession',
+      entityId: cleanId,
+      reason: `Super Admin force-revoked active session for ${targetUser.email} (IP: ${tokenRow?.ipAddress || targetUser.lastLoginIp || 'Unknown'})`,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+      metadata: {
+        targetUserId: targetUser.id,
+        targetUserEmail: targetUser.email,
+        sessionId: cleanId,
+        revokedTokens: revokedResult.count,
+        newTokenVersion: updatedUser.tokenVersion,
+      },
+    });
+
+    return {
+      revoked: true,
+      sessionId: cleanId,
+      userId: targetUser.id,
+      userEmail: targetUser.email,
+      revokedCount: revokedResult.count,
+      tokenVersion: updatedUser.tokenVersion,
+    };
+  }
+
+  async forceLogoutUser(
+    userId: string,
+    actorUserId?: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const targetUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        storeUsers: { where: { isActive: true }, take: 1, include: { company: { select: { id: true, businessId: true } } } },
+        memberships: { where: { isActive: true }, take: 1, select: { businessId: true } },
+      },
+    });
+    if (!targetUser) {
+      throw new NotFoundException('User not found.');
+    }
+
+    const now = new Date();
+    const prevSessionId = targetUser.activeSessionId;
+
+    const [updatedUser, revokedResult] = await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: targetUser.id },
+        data: {
+          tokenVersion: { increment: 1 },
+          activeSessionId: null,
+        },
+        select: { tokenVersion: true },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { userId: targetUser.id, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+    ]);
+
+    const targetBusinessId =
+      targetUser.storeUsers?.[0]?.company?.businessId ?? targetUser.memberships?.[0]?.businessId ?? null;
+    const targetCompanyId = targetUser.storeUsers?.[0]?.company?.id ?? null;
+    const targetStoreId = targetUser.storeUsers?.[0]?.storeId ?? null;
+
+    this.realtimeEvents?.emit({
+      type: 'session:revoked',
+      userId: targetUser.id,
+      revokedSessionId: prevSessionId,
+      businessId: targetBusinessId,
+      companyId: targetCompanyId,
+      scopes: ['session', 'audit', 'super-admin'],
+    });
+
+    await this.writeSuperAdminSessionAuditLog({
+      actorUserId,
+      targetBusinessId,
+      targetCompanyId,
+      targetStoreId,
+      entityType: 'User',
+      entityId: targetUser.id,
+      reason: `Super Admin force-logged out all sessions for ${targetUser.email} (${revokedResult.count} active session(s) revoked)`,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+      metadata: {
+        targetUserId: targetUser.id,
+        targetUserEmail: targetUser.email,
+        revokedTokens: revokedResult.count,
+        newTokenVersion: updatedUser.tokenVersion,
+      },
+    });
+
+    return {
+      revoked: true,
+      userId: targetUser.id,
+      userEmail: targetUser.email,
+      revokedCount: revokedResult.count,
+      tokenVersion: updatedUser.tokenVersion,
+    };
+  }
 }
 
 @UseGuards(JwtAuthGuard, SuperAdminGuard)
@@ -2574,6 +3022,52 @@ export class SuperAdminController {
   @Get('overview')
   overview() {
     return this.service.getOverview();
+  }
+
+  @Get('sessions')
+  listSessions(
+    @Req() req: { user?: { id?: string } },
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+    @Query('companyId') companyId?: string,
+  ) {
+    return this.service.listPlatformActiveSessions(req.user?.id, { search, role, companyId });
+  }
+
+  @Delete('sessions/:sessionId')
+  revokeSession(
+    @Param('sessionId') sessionId: string,
+    @Req() req: ClientIpRequestLike & { user?: { id?: string } },
+  ) {
+    const ua = req.headers?.['user-agent'];
+    return this.service.revokePlatformSession(sessionId, req.user?.id, {
+      ipAddress: getClientIp(req),
+      userAgent: typeof ua === 'string' ? ua : Array.isArray(ua) ? ua[0] : null,
+    });
+  }
+
+  @Post('sessions/:sessionId/revoke')
+  revokeSessionPost(
+    @Param('sessionId') sessionId: string,
+    @Req() req: ClientIpRequestLike & { user?: { id?: string } },
+  ) {
+    const ua = req.headers?.['user-agent'];
+    return this.service.revokePlatformSession(sessionId, req.user?.id, {
+      ipAddress: getClientIp(req),
+      userAgent: typeof ua === 'string' ? ua : Array.isArray(ua) ? ua[0] : null,
+    });
+  }
+
+  @Post('users/:userId/force-logout')
+  forceLogoutUser(
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Req() req: ClientIpRequestLike & { user?: { id?: string } },
+  ) {
+    const ua = req.headers?.['user-agent'];
+    return this.service.forceLogoutUser(userId, req.user?.id, {
+      ipAddress: getClientIp(req),
+      userAgent: typeof ua === 'string' ? ua : Array.isArray(ua) ? ua[0] : null,
+    });
   }
 
   @Get('plans')

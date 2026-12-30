@@ -34,7 +34,7 @@ const SUPER_ADMIN_NAV = [
   { label: 'Payment Verification', href: '/super-admin/payments', icon: CreditCard, showPendingBadge: true },
   { label: 'Subscription Plans', href: '/super-admin/plans', icon: Settings2 },
   { label: 'Dharix Account Managers', href: '/super-admin/managers', icon: ShieldCheck },
-  { label: 'Security & Activity Audit', href: '/super-admin/audit', icon: Activity },
+  { label: 'Security & Activity Audit', href: '/super-admin/security', aliases: ['/super-admin/audit'], icon: Activity },
   { label: 'Backups & System Health', href: '/super-admin/backups', icon: Database },
   { label: 'Platform Payment Accounts', href: '/super-admin/settings', icon: Wallet },
 ];
@@ -63,9 +63,12 @@ export function SuperAdminShell({ children }: Readonly<{ children: React.ReactNo
   const pendingPaymentsCount = overviewQuery.data?.kpis?.pendingPaymentsCount ?? 0;
 
   const activeNav =
-    SUPER_ADMIN_NAV.find((item) =>
-      item.exact ? pathname === item.href : pathname === item.href || pathname?.startsWith(`${item.href}/`),
-    ) ?? SUPER_ADMIN_NAV[0];
+    SUPER_ADMIN_NAV.find((item) => {
+      if (item.exact) return pathname === item.href;
+      if (pathname === item.href || pathname?.startsWith(`${item.href}/`)) return true;
+      const aliases = (item as { aliases?: string[] }).aliases;
+      return Boolean(aliases?.some((a) => pathname === a || pathname?.startsWith(`${a}/`)));
+    }) ?? SUPER_ADMIN_NAV[0];
 
   const handleToggleSidebar = () => {
     setSidebarOpen((prev) => {
@@ -143,9 +146,12 @@ export function SuperAdminShell({ children }: Readonly<{ children: React.ReactNo
           </p>
           {SUPER_ADMIN_NAV.map((item) => {
             const Icon = item.icon;
+            const aliases = (item as { aliases?: string[] }).aliases;
             const active = item.exact
               ? pathname === item.href
-              : pathname === item.href || pathname?.startsWith(`${item.href}/`);
+              : pathname === item.href ||
+                pathname?.startsWith(`${item.href}/`) ||
+                Boolean(aliases?.some((a) => pathname === a || pathname?.startsWith(`${a}/`)));
             return (
               <Link
                 key={item.href}

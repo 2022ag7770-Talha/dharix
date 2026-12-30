@@ -1188,6 +1188,41 @@ export type SuperAdminCompanyRow = {
   }>;
 };
 
+export type PlatformActiveSessionRow = {
+  sessionId: string;
+  activeTokenSessionId?: string | null;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userPhone?: string | null;
+  role: 'SUPER_ADMIN' | 'DHARIX_MANAGER' | 'COMPANY_OWNER' | 'STORE_MANAGER' | 'SALESPERSON';
+  staffCode?: string | null;
+  companyId?: string | null;
+  companyName: string;
+  storeName?: string | null;
+  branchCity?: string | null;
+  deviceSummary: string;
+  userAgent?: string | null;
+  ipAddress: string;
+  createdAt: string;
+  expiresAt: string;
+  lastActiveAt: string;
+  activeSessionCountForUser: number;
+  tokenVersion: number;
+  isCurrentAdmin?: boolean;
+};
+
+export type PlatformActiveSessionsResponse = {
+  summary: {
+    totalActiveSessions: number;
+    totalActiveUsersOnline: number;
+    anomaliesCount: number;
+    singleBrowserLockEnabled: boolean;
+  };
+  companies: Array<{ id: string; name: string }>;
+  sessions: PlatformActiveSessionRow[];
+};
+
 export type SuperAdminOverview = {
   kpis: {
     totalCompanies: number;
@@ -2066,6 +2101,37 @@ export const resources = {
   ) => api.post<Sale>(`/sales/${saleId}/return`, data).then((res) => res.data),
   superAdminOverview: () =>
     api.get<SuperAdminOverview>('/super-admin/overview').then((res) => res.data),
+  superAdminListSessions: (params?: { search?: string; role?: string; companyId?: string }) =>
+    api
+      .get<PlatformActiveSessionsResponse>('/super-admin/sessions', {
+        params: {
+          search: params?.search?.trim() || undefined,
+          role: params?.role && params.role !== 'ALL' ? params.role : undefined,
+          companyId: params?.companyId && params.companyId !== 'ALL' ? params.companyId : undefined,
+        },
+      })
+      .then((res) => res.data),
+  superAdminRevokeSession: (sessionId: string) =>
+    api
+      .delete<{
+        revoked: boolean;
+        sessionId: string;
+        userId: string;
+        userEmail: string;
+        revokedCount: number;
+        tokenVersion: number;
+      }>(`/super-admin/sessions/${encodeURIComponent(sessionId)}`)
+      .then((res) => res.data),
+  superAdminForceLogoutUser: (userId: string) =>
+    api
+      .post<{
+        revoked: boolean;
+        userId: string;
+        userEmail: string;
+        revokedCount: number;
+        tokenVersion: number;
+      }>(`/super-admin/users/${encodeURIComponent(userId)}/force-logout`)
+      .then((res) => res.data),
   superAdminUpdateCompanyPlan: (
     companyId: string,
     data: {

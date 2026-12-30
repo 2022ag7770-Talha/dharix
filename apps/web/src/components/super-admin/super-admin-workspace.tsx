@@ -34,6 +34,10 @@ import { SecuritySessionsPanel } from '@/components/settings/security-sessions-p
 import { BackupsHealthTab } from '@/components/super-admin/backups-health-tab';
 import { BillingPaymentsTab } from '@/components/super-admin/billing-payments-tab';
 import { DharixManagersTab } from '@/components/super-admin/dharix-managers-tab';
+import {
+  PlatformSessionsMonitor,
+  PlatformSessionsSummaryBanner,
+} from '@/components/super-admin/platform-sessions-monitor';
 import { useAuth } from '@/contexts/auth-context';
 import {
   resources,
@@ -1050,14 +1054,16 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
       {/* TAB 1C: PLATFORM PAYMENT RECEIVING ACCOUNTS & MASTER SUPER ADMIN SECURITY */}
       {section === 'settings' && (
         <div className="mt-5 space-y-6">
+          <PlatformSessionsSummaryBanner />
           <SecuritySessionsPanel />
           <BillingPaymentsTab mode="accounts" />
         </div>
       )}
 
-      {/* TAB 2B: DEDICATED REAL-TIME SECURITY & ACTIVITY AUDIT LOG */}
+      {/* TAB 2B: DEDICATED REAL-TIME SECURITY, ACTIVE SESSIONS & ACTIVITY AUDIT LOG */}
       {section === 'audit' && (
-        <div className="mt-5">
+        <div className="mt-5 space-y-6">
+          <PlatformSessionsMonitor />
           <AuditLogViewer scope="platform" />
         </div>
       )}
@@ -1065,6 +1071,7 @@ export function SuperAdminWorkspace({ section = 'overview' }: { section?: SuperA
       {/* TAB 3: BACKUPS & SYSTEM HEALTH */}
       {section === 'backups' && (
         <div className="mt-5 space-y-6">
+          <PlatformSessionsSummaryBanner />
           <BackupsHealthTab />
           <AuditLogViewer scope="platform" />
         </div>
