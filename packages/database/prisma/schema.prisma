@@ -1205,6 +1205,24 @@ model StoreReceiptConfig {
   customFooterPolicy          String   @default("7-Day Warranty on Box-Packed Items. No Cash Refund without Original Receipt.")
   termsClausesJson            Json?
   fontScale                   String   @default("NORMAL") // COMPACT | NORMAL | LARGE
+  receiptBusinessName         String?
+  receiptTagline              String?
+  receiptAddress              String?
+  receiptPhone                String?
+  receiptEmail                String?
+  receiptWebsite              String?
+  receiptNtn                  String?
+  receiptStrn                 String?
+  receiptFooterNote           String?
+  receiptReturnPolicy         String?
+  receiptAccentColor          String?  @default("#0B1E3B")
+  receiptShowLogo             Boolean  @default(true)
+  receiptShowCashier          Boolean  @default(true)
+  receiptShowSalesperson      Boolean  @default(true)
+  receiptShowCustomer         Boolean  @default(true)
+  receiptShowTaxBreakdown     Boolean  @default(true)
+  receiptShowKhataSummary     Boolean  @default(true)
+  receiptShowImeiSerial       Boolean  @default(true)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 

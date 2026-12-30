@@ -90,11 +90,16 @@ export default function ReceiptPage({ params }: { params: { id: string } }) {
       ? Number(sale.customer.currentBalance ?? sale.customer.outstandingBalance ?? 0)
       : null;
 
-  const storeDisplayName = storeMeta?.displayName || storeMeta?.name || sale.business?.name || 'DHARIX RETAIL';
+  const storeDisplayName =
+    receiptConfig?.receiptBusinessName?.trim() ||
+    storeMeta?.displayName ||
+    storeMeta?.name ||
+    sale.business?.name ||
+    'DHARIX RETAIL';
 
   const waReceiptText = buildReceiptWhatsAppMessage({
     storeName: storeDisplayName,
-    storePhone: storeMeta?.phone || sale.business?.phone,
+    storePhone: receiptConfig?.receiptPhone?.trim() || storeMeta?.phone || sale.business?.phone,
     invoiceNumber: sale.saleNumber,
     dateStr: new Date(sale.createdAt).toLocaleString(),
     customerName: sale.customer?.name ?? null,

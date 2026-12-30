@@ -13,11 +13,12 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import argon2 from 'argon2';
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength, ValidateIf } from 'class-validator';
 import { resolveEffectiveCompanySubscription } from '../../common/constants/plan-tiers';
 import { Roles } from '../../common/decorators/tenant.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -123,18 +124,39 @@ export class UpdateStoreReceiptConfigDto {
   @IsOptional() @IsBoolean() showInvoiceBarcode?: boolean;
   @IsOptional() @IsBoolean() fbrIntegrationEnabled?: boolean;
   @IsOptional() @IsBoolean() showFbrFiscalBlock?: boolean;
-  @IsOptional() @IsString() fbrPosId?: string | null;
-  @IsOptional() @IsString() ntnNumber?: string | null;
-  @IsOptional() @IsString() strnNumber?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() fbrPosId?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() ntnNumber?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() strnNumber?: string | null;
   @IsOptional() @IsIn(['SANDBOX', 'PRODUCTION']) fbrEnvironment?: string;
-  @IsOptional() @IsString() fbrApiEndpoint?: string | null;
-  @IsOptional() @IsString() fbrApiToken?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() fbrApiEndpoint?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() fbrApiToken?: string | null;
   @IsOptional() @IsBoolean() showPoweredByFooter?: boolean;
-  @IsOptional() @IsString() customHeaderNote?: string;
-  @IsOptional() @IsString() customFooterPolicy?: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() customHeaderNote?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() customFooterPolicy?: string | null;
   @IsOptional() @IsArray() @IsString({ each: true }) termsAndConditions?: string[];
   @IsOptional() @IsArray() @IsString({ each: true }) termsClausesJson?: string[];
   @IsOptional() @IsIn(['COMPACT', 'NORMAL', 'LARGE']) fontScale?: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptBusinessName?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptTagline?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptAddress?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptPhone?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptEmail?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptWebsite?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptNtn?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptStrn?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptFooterNote?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() receiptReturnPolicy?: string | null;
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'receiptAccentColor must be a 6-digit hex color (e.g. #0B1E3B)' })
+  receiptAccentColor?: string | null;
+  @IsOptional() @IsBoolean() receiptShowLogo?: boolean;
+  @IsOptional() @IsBoolean() receiptShowCashier?: boolean;
+  @IsOptional() @IsBoolean() receiptShowSalesperson?: boolean;
+  @IsOptional() @IsBoolean() receiptShowCustomer?: boolean;
+  @IsOptional() @IsBoolean() receiptShowTaxBreakdown?: boolean;
+  @IsOptional() @IsBoolean() receiptShowKhataSummary?: boolean;
+  @IsOptional() @IsBoolean() receiptShowImeiSerial?: boolean;
 }
 
 const DEFAULT_RECEIPT_CONFIG = {
@@ -176,6 +198,24 @@ const DEFAULT_RECEIPT_CONFIG = {
     'Scan the Digital E-Receipt QR code anytime to verify or save a copy of this invoice.',
   ],
   fontScale: 'NORMAL',
+  receiptBusinessName: null as string | null,
+  receiptTagline: null as string | null,
+  receiptAddress: null as string | null,
+  receiptPhone: null as string | null,
+  receiptEmail: null as string | null,
+  receiptWebsite: null as string | null,
+  receiptNtn: null as string | null,
+  receiptStrn: null as string | null,
+  receiptFooterNote: null as string | null,
+  receiptReturnPolicy: null as string | null,
+  receiptAccentColor: '#0B1E3B',
+  receiptShowLogo: true,
+  receiptShowCashier: true,
+  receiptShowSalesperson: true,
+  receiptShowCustomer: true,
+  receiptShowTaxBreakdown: true,
+  receiptShowKhataSummary: true,
+  receiptShowImeiSerial: true,
 };
 
 type ScopedReq = {
@@ -662,7 +702,31 @@ export class StoresService {
     const rawClauses = data.termsAndConditions ?? data.termsClausesJson;
     const cleanedClauses =
       rawClauses !== undefined ? rawClauses.map((c) => c.trim()).filter(Boolean) : undefined;
-    const { termsAndConditions: _omitTerms, ...prismaData } = data;
+    const { termsAndConditions: _omitTerms, customFooterPolicy: _omitFooterPolicy, ...prismaData } = data;
+
+    const cleanNullable = (val: string | null | undefined): string | null | undefined => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      const trimmed = val.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+
+    const resolvedShowLogo = data.receiptShowLogo ?? data.showStoreLogo;
+    const resolvedShowCashier = data.receiptShowCashier ?? data.showRegisterAndCashier;
+    const resolvedShowSalesperson = data.receiptShowSalesperson ?? data.showSalesperson;
+    const resolvedShowCustomer = data.receiptShowCustomer ?? data.showCustomerInfo;
+    const resolvedShowTaxBreakdown = data.receiptShowTaxBreakdown ?? data.showTaxBreakdownTable;
+    const resolvedShowKhataSummary = data.receiptShowKhataSummary ?? data.showCustomerAndKhataBalance;
+    const resolvedShowImeiSerial = data.receiptShowImeiSerial ?? data.showImeiSerials;
+
+    const resolvedReceiptNtn = cleanNullable(data.receiptNtn);
+    const resolvedReceiptStrn = cleanNullable(data.receiptStrn);
+    const resolvedNtnNumber = data.ntnNumber !== undefined ? cleanNullable(data.ntnNumber) : resolvedReceiptNtn;
+    const resolvedStrnNumber = data.strnNumber !== undefined ? cleanNullable(data.strnNumber) : resolvedReceiptStrn;
+    const resolvedAccentColor =
+      data.receiptAccentColor !== undefined
+        ? cleanNullable(data.receiptAccentColor) || '#0B1E3B'
+        : undefined;
 
     const saved = await this.prisma.storeReceiptConfig.upsert({
       where: { storeId: store.id },
@@ -676,34 +740,52 @@ export class StoresService {
           ? { enableDigitalInvoiceQr: resolvedDigitalQr, showPaymentQrCode: resolvedDigitalQr }
           : {}),
         ...(data.invoiceTitle !== undefined ? { invoiceTitle: data.invoiceTitle.trim() || 'SALES INVOICE' } : {}),
-        ...(data.fbrPosId !== undefined ? { fbrPosId: data.fbrPosId?.trim() || null } : {}),
-        ...(data.ntnNumber !== undefined ? { ntnNumber: data.ntnNumber?.trim() || null } : {}),
-        ...(data.strnNumber !== undefined ? { strnNumber: data.strnNumber?.trim() || null } : {}),
-        ...(data.fbrApiEndpoint !== undefined ? { fbrApiEndpoint: data.fbrApiEndpoint?.trim() || null } : {}),
-        ...(data.fbrApiToken !== undefined ? { fbrApiToken: data.fbrApiToken?.trim() || null } : {}),
+        ...(data.fbrPosId !== undefined ? { fbrPosId: cleanNullable(data.fbrPosId) ?? null } : {}),
+        ...(resolvedNtnNumber !== undefined ? { ntnNumber: resolvedNtnNumber } : {}),
+        ...(resolvedStrnNumber !== undefined ? { strnNumber: resolvedStrnNumber } : {}),
+        ...(data.fbrApiEndpoint !== undefined ? { fbrApiEndpoint: cleanNullable(data.fbrApiEndpoint) ?? null } : {}),
+        ...(data.fbrApiToken !== undefined ? { fbrApiToken: cleanNullable(data.fbrApiToken) ?? null } : {}),
         ...(cleanedClauses !== undefined ? { termsClausesJson: cleanedClauses } : {}),
-        ...(data.customHeaderNote !== undefined ? { customHeaderNote: data.customHeaderNote.trim() || null } : {}),
+        ...(data.customHeaderNote !== undefined ? { customHeaderNote: cleanNullable(data.customHeaderNote) ?? null } : {}),
         ...(data.customFooterPolicy !== undefined
-          ? { customFooterPolicy: data.customFooterPolicy.trim() || DEFAULT_RECEIPT_CONFIG.customFooterPolicy }
+          ? { customFooterPolicy: cleanNullable(data.customFooterPolicy) || DEFAULT_RECEIPT_CONFIG.customFooterPolicy }
           : {}),
+        ...(data.receiptBusinessName !== undefined ? { receiptBusinessName: cleanNullable(data.receiptBusinessName) ?? null } : {}),
+        ...(data.receiptTagline !== undefined ? { receiptTagline: cleanNullable(data.receiptTagline) ?? null } : {}),
+        ...(data.receiptAddress !== undefined ? { receiptAddress: cleanNullable(data.receiptAddress) ?? null } : {}),
+        ...(data.receiptPhone !== undefined ? { receiptPhone: cleanNullable(data.receiptPhone) ?? null } : {}),
+        ...(data.receiptEmail !== undefined ? { receiptEmail: cleanNullable(data.receiptEmail) ?? null } : {}),
+        ...(data.receiptWebsite !== undefined ? { receiptWebsite: cleanNullable(data.receiptWebsite) ?? null } : {}),
+        ...(resolvedReceiptNtn !== undefined ? { receiptNtn: resolvedReceiptNtn } : {}),
+        ...(resolvedReceiptStrn !== undefined ? { receiptStrn: resolvedReceiptStrn } : {}),
+        ...(data.receiptFooterNote !== undefined ? { receiptFooterNote: cleanNullable(data.receiptFooterNote) ?? null } : {}),
+        ...(data.receiptReturnPolicy !== undefined ? { receiptReturnPolicy: cleanNullable(data.receiptReturnPolicy) ?? null } : {}),
+        ...(resolvedAccentColor !== undefined ? { receiptAccentColor: resolvedAccentColor } : {}),
+        ...(resolvedShowLogo !== undefined ? { showStoreLogo: resolvedShowLogo, receiptShowLogo: resolvedShowLogo } : {}),
+        ...(resolvedShowCashier !== undefined ? { showRegisterAndCashier: resolvedShowCashier, receiptShowCashier: resolvedShowCashier } : {}),
+        ...(resolvedShowSalesperson !== undefined ? { showSalesperson: resolvedShowSalesperson, receiptShowSalesperson: resolvedShowSalesperson } : {}),
+        ...(resolvedShowCustomer !== undefined ? { showCustomerInfo: resolvedShowCustomer, receiptShowCustomer: resolvedShowCustomer } : {}),
+        ...(resolvedShowTaxBreakdown !== undefined ? { showTaxBreakdownTable: resolvedShowTaxBreakdown, receiptShowTaxBreakdown: resolvedShowTaxBreakdown } : {}),
+        ...(resolvedShowKhataSummary !== undefined ? { showCustomerAndKhataBalance: resolvedShowKhataSummary, receiptShowKhataSummary: resolvedShowKhataSummary } : {}),
+        ...(resolvedShowImeiSerial !== undefined ? { showImeiSerials: resolvedShowImeiSerial, receiptShowImeiSerial: resolvedShowImeiSerial } : {}),
       },
       update: {
         ...(resolvedTemplateId ? { templateId: resolvedTemplateId, selectedTemplateId: resolvedTemplateId } : {}),
         ...(resolvedPaperSize ? { paperWidth: resolvedPaperSize, paperSize: resolvedPaperSize } : {}),
         ...(data.invoiceTitle !== undefined ? { invoiceTitle: data.invoiceTitle.trim() || 'SALES INVOICE' } : {}),
         ...(data.headerStyle !== undefined ? { headerStyle: data.headerStyle } : {}),
-        ...(data.showStoreLogo !== undefined ? { showStoreLogo: data.showStoreLogo } : {}),
+        ...(resolvedShowLogo !== undefined ? { showStoreLogo: resolvedShowLogo, receiptShowLogo: resolvedShowLogo } : {}),
         ...(data.showStoreAddressAndPhone !== undefined ? { showStoreAddressAndPhone: data.showStoreAddressAndPhone } : {}),
         ...(data.showNtnStrn !== undefined ? { showNtnStrn: data.showNtnStrn } : {}),
-        ...(data.showRegisterAndCashier !== undefined ? { showRegisterAndCashier: data.showRegisterAndCashier } : {}),
-        ...(data.showSalesperson !== undefined ? { showSalesperson: data.showSalesperson } : {}),
+        ...(resolvedShowCashier !== undefined ? { showRegisterAndCashier: resolvedShowCashier, receiptShowCashier: resolvedShowCashier } : {}),
+        ...(resolvedShowSalesperson !== undefined ? { showSalesperson: resolvedShowSalesperson, receiptShowSalesperson: resolvedShowSalesperson } : {}),
         ...(data.showCashierAndSalesperson !== undefined ? { showCashierAndSalesperson: data.showCashierAndSalesperson } : {}),
-        ...(data.showCustomerInfo !== undefined ? { showCustomerInfo: data.showCustomerInfo } : {}),
-        ...(data.showCustomerAndKhataBalance !== undefined ? { showCustomerAndKhataBalance: data.showCustomerAndKhataBalance } : {}),
+        ...(resolvedShowCustomer !== undefined ? { showCustomerInfo: resolvedShowCustomer, receiptShowCustomer: resolvedShowCustomer } : {}),
+        ...(resolvedShowKhataSummary !== undefined ? { showCustomerAndKhataBalance: resolvedShowKhataSummary, receiptShowKhataSummary: resolvedShowKhataSummary } : {}),
         ...(data.showLoyaltyPoints !== undefined ? { showLoyaltyPoints: data.showLoyaltyPoints } : {}),
         ...(data.showItemSku !== undefined ? { showItemSku: data.showItemSku } : {}),
-        ...(data.showImeiSerials !== undefined ? { showImeiSerials: data.showImeiSerials } : {}),
-        ...(data.showTaxBreakdownTable !== undefined ? { showTaxBreakdownTable: data.showTaxBreakdownTable } : {}),
+        ...(resolvedShowImeiSerial !== undefined ? { showImeiSerials: resolvedShowImeiSerial, receiptShowImeiSerial: resolvedShowImeiSerial } : {}),
+        ...(resolvedShowTaxBreakdown !== undefined ? { showTaxBreakdownTable: resolvedShowTaxBreakdown, receiptShowTaxBreakdown: resolvedShowTaxBreakdown } : {}),
         ...(data.showPaymentBreakdown !== undefined ? { showPaymentBreakdown: data.showPaymentBreakdown } : {}),
         ...(resolvedDigitalQr !== undefined
           ? { enableDigitalInvoiceQr: resolvedDigitalQr, showPaymentQrCode: resolvedDigitalQr }
@@ -711,17 +793,28 @@ export class StoresService {
         ...(data.showInvoiceBarcode !== undefined ? { showInvoiceBarcode: data.showInvoiceBarcode } : {}),
         ...(data.fbrIntegrationEnabled !== undefined ? { fbrIntegrationEnabled: data.fbrIntegrationEnabled } : {}),
         ...(data.showFbrFiscalBlock !== undefined ? { showFbrFiscalBlock: data.showFbrFiscalBlock } : {}),
-        ...(data.fbrPosId !== undefined ? { fbrPosId: data.fbrPosId?.trim() || null } : {}),
-        ...(data.ntnNumber !== undefined ? { ntnNumber: data.ntnNumber?.trim() || null } : {}),
-        ...(data.strnNumber !== undefined ? { strnNumber: data.strnNumber?.trim() || null } : {}),
+        ...(data.fbrPosId !== undefined ? { fbrPosId: cleanNullable(data.fbrPosId) ?? null } : {}),
+        ...(resolvedNtnNumber !== undefined ? { ntnNumber: resolvedNtnNumber } : {}),
+        ...(resolvedStrnNumber !== undefined ? { strnNumber: resolvedStrnNumber } : {}),
         ...(data.fbrEnvironment !== undefined ? { fbrEnvironment: data.fbrEnvironment } : {}),
-        ...(data.fbrApiEndpoint !== undefined ? { fbrApiEndpoint: data.fbrApiEndpoint?.trim() || null } : {}),
-        ...(data.fbrApiToken !== undefined ? { fbrApiToken: data.fbrApiToken?.trim() || null } : {}),
+        ...(data.fbrApiEndpoint !== undefined ? { fbrApiEndpoint: cleanNullable(data.fbrApiEndpoint) ?? null } : {}),
+        ...(data.fbrApiToken !== undefined ? { fbrApiToken: cleanNullable(data.fbrApiToken) ?? null } : {}),
         ...(data.showPoweredByFooter !== undefined ? { showPoweredByFooter: data.showPoweredByFooter } : {}),
         ...(cleanedClauses !== undefined ? { termsClausesJson: cleanedClauses } : {}),
-        ...(data.customHeaderNote !== undefined ? { customHeaderNote: data.customHeaderNote.trim() || null } : {}),
-        ...(data.customFooterPolicy !== undefined ? { customFooterPolicy: data.customFooterPolicy.trim() } : {}),
+        ...(data.customHeaderNote !== undefined ? { customHeaderNote: cleanNullable(data.customHeaderNote) ?? null } : {}),
+        ...(data.customFooterPolicy !== undefined ? { customFooterPolicy: cleanNullable(data.customFooterPolicy) || '' } : {}),
         ...(data.fontScale !== undefined ? { fontScale: data.fontScale } : {}),
+        ...(data.receiptBusinessName !== undefined ? { receiptBusinessName: cleanNullable(data.receiptBusinessName) ?? null } : {}),
+        ...(data.receiptTagline !== undefined ? { receiptTagline: cleanNullable(data.receiptTagline) ?? null } : {}),
+        ...(data.receiptAddress !== undefined ? { receiptAddress: cleanNullable(data.receiptAddress) ?? null } : {}),
+        ...(data.receiptPhone !== undefined ? { receiptPhone: cleanNullable(data.receiptPhone) ?? null } : {}),
+        ...(data.receiptEmail !== undefined ? { receiptEmail: cleanNullable(data.receiptEmail) ?? null } : {}),
+        ...(data.receiptWebsite !== undefined ? { receiptWebsite: cleanNullable(data.receiptWebsite) ?? null } : {}),
+        ...(resolvedReceiptNtn !== undefined ? { receiptNtn: resolvedReceiptNtn } : {}),
+        ...(resolvedReceiptStrn !== undefined ? { receiptStrn: resolvedReceiptStrn } : {}),
+        ...(data.receiptFooterNote !== undefined ? { receiptFooterNote: cleanNullable(data.receiptFooterNote) ?? null } : {}),
+        ...(data.receiptReturnPolicy !== undefined ? { receiptReturnPolicy: cleanNullable(data.receiptReturnPolicy) ?? null } : {}),
+        ...(resolvedAccentColor !== undefined ? { receiptAccentColor: resolvedAccentColor } : {}),
       },
     });
     return {
@@ -804,6 +897,21 @@ export class StoresController {
   @Patch(':id/receipt-config')
   @Roles('OWNER', 'ADMIN', 'STORE_MANAGER', 'CASHIER')
   updateReceiptConfig(
+    @Req() req: ScopedReq,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateStoreReceiptConfigDto,
+  ) {
+    if (!req.activeCompanyId) throw new NotFoundException('Company context unavailable');
+    return this.storesService.updateReceiptConfig(req.activeCompanyId, id, body, {
+      storeRole: req.storeUser?.role,
+      assignedStoreId: req.storeUser?.storeId,
+      isSuperAdmin: req.user.isSuperAdmin,
+    });
+  }
+
+  @Put(':id/receipt-config')
+  @Roles('OWNER', 'ADMIN', 'STORE_MANAGER', 'CASHIER')
+  replaceReceiptConfig(
     @Req() req: ScopedReq,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateStoreReceiptConfigDto,

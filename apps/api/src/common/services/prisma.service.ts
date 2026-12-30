@@ -14,6 +14,7 @@ export class AppPrismaService extends PrismaClient implements OnModuleInit {
   async onModuleInit() {
     await this.$connect();
     await this.ensureCompaniesColumns();
+    await this.ensureStoreReceiptConfigColumns();
   }
 
   /**
@@ -41,6 +42,40 @@ export class AppPrismaService extends PrismaClient implements OnModuleInit {
     } catch (err) {
       this.logger.warn(
         `Non-fatal companies column auto-sync skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Idempotent startup guard: guarantees custom receipt content columns exist on
+   * `store_receipt_configs` in production PostgreSQL/Supabase without ever dropping data.
+   */
+  private async ensureStoreReceiptConfigColumns() {
+    try {
+      await this.$executeRawUnsafe(`
+        ALTER TABLE "store_receipt_configs"
+          ADD COLUMN IF NOT EXISTS "receiptBusinessName" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptTagline" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptAddress" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptPhone" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptEmail" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptWebsite" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptNtn" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptStrn" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptFooterNote" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptReturnPolicy" TEXT,
+          ADD COLUMN IF NOT EXISTS "receiptAccentColor" TEXT DEFAULT '#0B1E3B',
+          ADD COLUMN IF NOT EXISTS "receiptShowLogo" BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS "receiptShowCashier" BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS "receiptShowSalesperson" BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS "receiptShowCustomer" BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS "receiptShowTaxBreakdown" BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS "receiptShowKhataSummary" BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS "receiptShowImeiSerial" BOOLEAN NOT NULL DEFAULT true;
+      `);
+    } catch (err) {
+      this.logger.warn(
+        `Non-fatal store_receipt_configs column auto-sync skipped: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

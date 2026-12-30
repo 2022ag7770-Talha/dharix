@@ -131,20 +131,91 @@ export function StoreBrandingAndReceiptDesigner({
   const saveReceiptMutation = useMutation({
     mutationFn: async () => {
       if (!activeStore?.id) throw new Error('No active store selected');
-      return resources.updateStoreReceiptConfig(
-        activeStore.id,
-        receiptCfg as unknown as Record<string, unknown>,
-      );
+      const normalizedAccent =
+        receiptCfg.receiptAccentColor && /^#[0-9a-fA-F]{6}$/.test(receiptCfg.receiptAccentColor.trim())
+          ? receiptCfg.receiptAccentColor.trim()
+          : '#0B1E3B';
+      const payload: Record<string, unknown> = {
+        templateId: receiptCfg.selectedTemplateId || receiptCfg.templateId,
+        selectedTemplateId: receiptCfg.selectedTemplateId || receiptCfg.templateId,
+        paperWidth: receiptCfg.paperSize || receiptCfg.paperWidth,
+        paperSize: receiptCfg.paperSize || receiptCfg.paperWidth,
+        invoiceTitle: (receiptCfg.invoiceTitle || 'SALES INVOICE').trim() || 'SALES INVOICE',
+        headerStyle: receiptCfg.headerStyle,
+        showStoreLogo: Boolean(receiptCfg.receiptShowLogo ?? receiptCfg.showStoreLogo),
+        showStoreAddressAndPhone: Boolean(receiptCfg.showStoreAddressAndPhone),
+        showNtnStrn: Boolean(receiptCfg.showNtnStrn),
+        showRegisterAndCashier: Boolean(receiptCfg.receiptShowCashier ?? receiptCfg.showRegisterAndCashier),
+        showSalesperson: Boolean(receiptCfg.receiptShowSalesperson ?? receiptCfg.showSalesperson),
+        showCashierAndSalesperson: Boolean(
+          (receiptCfg.receiptShowCashier ?? receiptCfg.showRegisterAndCashier) ||
+            (receiptCfg.receiptShowSalesperson ?? receiptCfg.showSalesperson),
+        ),
+        showCustomerInfo: Boolean(receiptCfg.receiptShowCustomer ?? receiptCfg.showCustomerInfo),
+        showCustomerAndKhataBalance: Boolean(
+          receiptCfg.receiptShowKhataSummary ?? receiptCfg.showCustomerAndKhataBalance,
+        ),
+        showLoyaltyPoints: Boolean(receiptCfg.showLoyaltyPoints),
+        showItemSku: Boolean(receiptCfg.showItemSku),
+        showImeiSerials: Boolean(receiptCfg.receiptShowImeiSerial ?? receiptCfg.showImeiSerials),
+        showTaxBreakdownTable: Boolean(receiptCfg.receiptShowTaxBreakdown ?? receiptCfg.showTaxBreakdownTable),
+        showPaymentBreakdown: Boolean(receiptCfg.showPaymentBreakdown ?? true),
+        enableDigitalInvoiceQr: Boolean(receiptCfg.enableDigitalInvoiceQr ?? receiptCfg.showPaymentQrCode),
+        showPaymentQrCode: Boolean(receiptCfg.enableDigitalInvoiceQr ?? receiptCfg.showPaymentQrCode),
+        showInvoiceBarcode: Boolean(receiptCfg.showInvoiceBarcode),
+        fbrIntegrationEnabled: Boolean(receiptCfg.fbrIntegrationEnabled),
+        showFbrFiscalBlock: Boolean(receiptCfg.showFbrFiscalBlock),
+        fbrPosId: receiptCfg.fbrPosId?.trim() || null,
+        ntnNumber: (receiptCfg.receiptNtn?.trim() || receiptCfg.ntnNumber?.trim()) || null,
+        strnNumber: (receiptCfg.receiptStrn?.trim() || receiptCfg.strnNumber?.trim()) || null,
+        fbrEnvironment: receiptCfg.fbrEnvironment || 'SANDBOX',
+        fbrApiEndpoint: receiptCfg.fbrApiEndpoint?.trim() || null,
+        fbrApiToken: receiptCfg.fbrApiToken?.trim() || null,
+        showPoweredByFooter: Boolean(receiptCfg.showPoweredByFooter ?? true),
+        customHeaderNote: receiptCfg.customHeaderNote?.trim() || null,
+        customFooterPolicy: receiptCfg.customFooterPolicy?.trim() || '',
+        termsClausesJson: Array.isArray(receiptCfg.termsClausesJson) ? receiptCfg.termsClausesJson : [],
+        fontScale: receiptCfg.fontScale || 'NORMAL',
+        receiptBusinessName: receiptCfg.receiptBusinessName?.trim() || null,
+        receiptTagline: receiptCfg.receiptTagline?.trim() || null,
+        receiptAddress: receiptCfg.receiptAddress?.trim() || null,
+        receiptPhone: receiptCfg.receiptPhone?.trim() || null,
+        receiptEmail: receiptCfg.receiptEmail?.trim() || null,
+        receiptWebsite: receiptCfg.receiptWebsite?.trim() || null,
+        receiptNtn: receiptCfg.receiptNtn?.trim() || null,
+        receiptStrn: receiptCfg.receiptStrn?.trim() || null,
+        receiptFooterNote: receiptCfg.receiptFooterNote?.trim() || null,
+        receiptReturnPolicy: receiptCfg.receiptReturnPolicy?.trim() || null,
+        receiptAccentColor: normalizedAccent,
+        receiptShowLogo: Boolean(receiptCfg.receiptShowLogo ?? receiptCfg.showStoreLogo),
+        receiptShowCashier: Boolean(receiptCfg.receiptShowCashier ?? receiptCfg.showRegisterAndCashier),
+        receiptShowSalesperson: Boolean(receiptCfg.receiptShowSalesperson ?? receiptCfg.showSalesperson),
+        receiptShowCustomer: Boolean(receiptCfg.receiptShowCustomer ?? receiptCfg.showCustomerInfo),
+        receiptShowTaxBreakdown: Boolean(receiptCfg.receiptShowTaxBreakdown ?? receiptCfg.showTaxBreakdownTable),
+        receiptShowKhataSummary: Boolean(
+          receiptCfg.receiptShowKhataSummary ?? receiptCfg.showCustomerAndKhataBalance,
+        ),
+        receiptShowImeiSerial: Boolean(receiptCfg.receiptShowImeiSerial ?? receiptCfg.showImeiSerials),
+      };
+      return resources.updateStoreReceiptConfig(activeStore.id, payload);
     },
     onSuccess: async () => {
       await refetch();
-      setStatusMsg({ type: 'ok', text: 'Saved invoice template, Digital QR & FBR settings.' });
+      setStatusMsg({
+        type: 'ok',
+        text: 'Saved custom invoice design, business details, Digital QR & print settings.',
+      });
     },
     onError: (err: unknown) => {
-      setStatusMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to save receipt configuration',
-      });
+      const apiMsg = (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message;
+      const formatted = Array.isArray(apiMsg)
+        ? apiMsg.join(', ')
+        : typeof apiMsg === 'string'
+          ? apiMsg
+          : err instanceof Error
+            ? err.message
+            : 'Failed to save receipt configuration';
+      setStatusMsg({ type: 'err', text: formatted });
     },
   });
 
@@ -178,17 +249,22 @@ export function StoreBrandingAndReceiptDesigner({
 
   const livePreviewData = {
     ...SAMPLE_RECEIPT_DATA,
-    storeName: displayName || activeStore.name,
-    tagline: tagline || activeStore.tagline,
+    storeName: receiptCfg.receiptBusinessName?.trim() || displayName || activeStore.name,
+    tagline: receiptCfg.receiptTagline?.trim() || tagline || activeStore.tagline || null,
     logoUrl,
-    primaryColor,
+    primaryColor:
+      receiptCfg.receiptAccentColor && /^#[0-9a-fA-F]{6}$/.test(receiptCfg.receiptAccentColor.trim())
+        ? receiptCfg.receiptAccentColor.trim()
+        : primaryColor,
     accentColor,
-    address: activeStore.address || SAMPLE_RECEIPT_DATA.address,
-    phone: activeStore.phone || SAMPLE_RECEIPT_DATA.phone,
+    address: receiptCfg.receiptAddress?.trim() || activeStore.address || null,
+    phone: receiptCfg.receiptPhone?.trim() || activeStore.phone || null,
+    email: receiptCfg.receiptEmail?.trim() || null,
+    website: receiptCfg.receiptWebsite?.trim() || null,
     registerNumber: activeStore.registerNumber || 'Register #1',
-    ntn: receiptCfg.ntnNumber || SAMPLE_RECEIPT_DATA.ntn,
-    strn: receiptCfg.strnNumber || SAMPLE_RECEIPT_DATA.strn,
-    fbrPosId: receiptCfg.fbrPosId || SAMPLE_RECEIPT_DATA.fbrPosId,
+    ntn: receiptCfg.receiptNtn?.trim() || receiptCfg.ntnNumber?.trim() || null,
+    strn: receiptCfg.receiptStrn?.trim() || receiptCfg.strnNumber?.trim() || null,
+    fbrPosId: receiptCfg.fbrPosId?.trim() || null,
     showPoweredByDharix,
   };
 
@@ -590,6 +666,13 @@ export function StoreBrandingAndReceiptDesigner({
                         setReceiptCfg((prev) => ({
                           ...prev,
                           ...tpl.defaults,
+                          ...(tpl.defaults.showStoreLogo !== undefined ? { receiptShowLogo: tpl.defaults.showStoreLogo } : {}),
+                          ...(tpl.defaults.showRegisterAndCashier !== undefined ? { receiptShowCashier: tpl.defaults.showRegisterAndCashier } : {}),
+                          ...(tpl.defaults.showSalesperson !== undefined ? { receiptShowSalesperson: tpl.defaults.showSalesperson } : {}),
+                          ...(tpl.defaults.showCustomerInfo !== undefined ? { receiptShowCustomer: tpl.defaults.showCustomerInfo } : {}),
+                          ...(tpl.defaults.showTaxBreakdownTable !== undefined ? { receiptShowTaxBreakdown: tpl.defaults.showTaxBreakdownTable } : {}),
+                          ...(tpl.defaults.showCustomerAndKhataBalance !== undefined ? { receiptShowKhataSummary: tpl.defaults.showCustomerAndKhataBalance } : {}),
+                          ...(tpl.defaults.showImeiSerials !== undefined ? { receiptShowImeiSerial: tpl.defaults.showImeiSerials } : {}),
                           templateId: tpl.id,
                           selectedTemplateId: tpl.id,
                           paperWidth: tpl.paperSize,
@@ -641,24 +724,28 @@ export function StoreBrandingAndReceiptDesigner({
               </div>
             </div>
 
-            {/* Paper Size, Title, Header Style, Font Scale */}
+            {/* Paper Size, Custom/Preset Invoice Title, Header Style, Font Scale */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-border">
               <div>
                 <label className="text-[13px] font-bold uppercase tracking-wider text-muted-foreground">
                   Invoice Title
                 </label>
-                <select
-                  value={receiptCfg.invoiceTitle || 'SALES INVOICE'}
+                <input
+                  list="dharix-invoice-title-presets"
+                  value={receiptCfg.invoiceTitle ?? 'SALES INVOICE'}
                   disabled={!isOwnerOrManager}
                   onChange={(e) => setReceiptCfg((p) => ({ ...p, invoiceTitle: e.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-2 text-xs font-semibold"
-                >
-                  <option value="SALES INVOICE">SALES INVOICE</option>
-                  <option value="TAX INVOICE">TAX INVOICE</option>
-                  <option value="CASH MEMO">CASH MEMO</option>
-                  <option value="WARRANTY INVOICE">WARRANTY INVOICE</option>
-                  <option value="ESTIMATE">ESTIMATE</option>
-                </select>
+                  placeholder="SALES INVOICE"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-2 text-xs font-semibold uppercase"
+                />
+                <datalist id="dharix-invoice-title-presets">
+                  <option value="SALES INVOICE" />
+                  <option value="TAX INVOICE" />
+                  <option value="CASH MEMO" />
+                  <option value="WARRANTY INVOICE" />
+                  <option value="ESTIMATE" />
+                  <option value="PROFORMA INVOICE" />
+                </datalist>
               </div>
               <div>
                 <label className="text-[13px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -707,6 +794,175 @@ export function StoreBrandingAndReceiptDesigner({
                   <option value="NORMAL">Normal</option>
                   <option value="LARGE">Large</option>
                 </select>
+              </div>
+            </div>
+
+            {/* CUSTOM INVOICE CONTENT CARD (#0B1E3B / #1D4ED8) */}
+            <div className="rounded-2xl border border-[#1D4ED8]/25 bg-gradient-to-b from-[#EFF6FF]/50 to-transparent dark:from-blue-950/20 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div>
+                  <h3 className="text-sm font-black text-[#0B1E3B] dark:text-blue-200 flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
+                    <span>Custom Invoice Content</span>
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Edit your printed &amp; digital receipt details below — every change updates the live preview immediately.
+                  </p>
+                </div>
+                <span className="rounded-md border border-[#1D4ED8]/30 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-[#1D4ED8] dark:text-blue-300">
+                  Live Sync
+                </span>
+              </div>
+
+              {/* 1. Header & Business Details */}
+              <div className="space-y-2.5">
+                <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">
+                  1. Header &amp; Business Details
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-foreground">Business Display Name</label>
+                    <input
+                      value={receiptCfg.receiptBusinessName ?? ''}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptBusinessName: e.target.value }))}
+                      placeholder={displayName || activeStore.name || 'e.g. Al-Madina Mart'}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-foreground">Tagline / Subtitle</label>
+                    <input
+                      value={receiptCfg.receiptTagline ?? ''}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptTagline: e.target.value }))}
+                      placeholder="e.g. Authorized Apple & Mobile Accessories"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-xs font-bold text-foreground">Full Branch Address</label>
+                    <input
+                      value={receiptCfg.receiptAddress ?? ''}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptAddress: e.target.value }))}
+                      placeholder={activeStore.address || 'e.g. Shop #12, Main Boulevard, Gulberg III, Lahore'}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-foreground">Phone / WhatsApp</label>
+                    <input
+                      value={receiptCfg.receiptPhone ?? ''}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptPhone: e.target.value }))}
+                      placeholder={activeStore.phone || '0300-1234567'}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-foreground">Email Address</label>
+                    <input
+                      type="email"
+                      value={receiptCfg.receiptEmail ?? ''}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptEmail: e.target.value }))}
+                      placeholder="billing@yourstore.pk"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-foreground">Website</label>
+                    <input
+                      value={receiptCfg.receiptWebsite ?? ''}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptWebsite: e.target.value }))}
+                      placeholder="www.yourstore.pk"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs font-bold text-foreground">NTN</label>
+                      <input
+                        value={receiptCfg.receiptNtn ?? receiptCfg.ntnNumber ?? ''}
+                        disabled={!isOwnerOrManager}
+                        onChange={(e) =>
+                          setReceiptCfg((p) => ({
+                            ...p,
+                            receiptNtn: e.target.value,
+                            ntnNumber: e.target.value,
+                          }))
+                        }
+                        placeholder="42101-1234567-1"
+                        className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-foreground">STRN</label>
+                      <input
+                        value={receiptCfg.receiptStrn ?? receiptCfg.strnNumber ?? ''}
+                        disabled={!isOwnerOrManager}
+                        onChange={(e) =>
+                          setReceiptCfg((p) => ({
+                            ...p,
+                            receiptStrn: e.target.value,
+                            strnNumber: e.target.value,
+                          }))
+                        }
+                        placeholder="3277876123456"
+                        className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-2 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Custom Footer & Policies + 3. Custom Accent Color */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-border">
+                <div className="sm:col-span-5">
+                  <label className="text-xs font-bold text-foreground">Thank-You / Footer Message</label>
+                  <input
+                    value={receiptCfg.receiptFooterNote ?? ''}
+                    disabled={!isOwnerOrManager}
+                    onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptFooterNote: e.target.value }))}
+                    placeholder="Thank you for shopping with us!"
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <label className="text-xs font-bold text-foreground">Return / Warranty Policy</label>
+                  <input
+                    value={receiptCfg.receiptReturnPolicy ?? ''}
+                    disabled={!isOwnerOrManager}
+                    onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptReturnPolicy: e.target.value }))}
+                    placeholder="7-day exchange with original box and receipt."
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="text-xs font-bold text-foreground">Invoice Accent Color</label>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={
+                        receiptCfg.receiptAccentColor && /^#[0-9a-fA-F]{6}$/.test(receiptCfg.receiptAccentColor)
+                          ? receiptCfg.receiptAccentColor
+                          : '#0B1E3B'
+                      }
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptAccentColor: e.target.value }))}
+                      className="h-9 w-10 cursor-pointer rounded-lg border border-border bg-background p-0.5 shrink-0"
+                    />
+                    <input
+                      value={receiptCfg.receiptAccentColor ?? '#0B1E3B'}
+                      disabled={!isOwnerOrManager}
+                      onChange={(e) => setReceiptCfg((p) => ({ ...p, receiptAccentColor: e.target.value }))}
+                      placeholder="#0B1E3B"
+                      className="w-full rounded-xl border border-border bg-background px-2 py-2 font-mono text-xs uppercase"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -851,43 +1107,53 @@ export function StoreBrandingAndReceiptDesigner({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {(
                   [
-                    ['showStoreLogo', 'Store Logo'],
-                    ['showStoreAddressAndPhone', 'Address & Phone'],
-                    ['showRegisterAndCashier', 'Register & Cashier'],
-                    ['showSalesperson', 'Credited Salesperson'],
-                    ['showCustomerInfo', 'Customer Name & Phone'],
-                    ['showCustomerAndKhataBalance', 'Khata Balance'],
-                    ['showLoyaltyPoints', 'Loyalty Points Summary'],
-                    ['showItemSku', 'Item SKU Code'],
-                    ['showImeiSerials', 'IMEI / Serial Numbers'],
-                    ['showTaxBreakdownTable', 'Tax / GST Breakdown'],
-                    ['showPaymentBreakdown', 'Payment Breakdown'],
-                    ['enableDigitalInvoiceQr', 'Digital E-Receipt QR'],
-                    ['showFbrFiscalBlock', 'FBR Fiscal Block'],
-                    ['showInvoiceBarcode', 'Return Barcode'],
-                    ['showPoweredByFooter', '"Powered by Dharix"'],
+                    ['receiptShowLogo', 'showStoreLogo', 'Show Logo'],
+                    ['showStoreAddressAndPhone', null, 'Address & Phone'],
+                    ['showNtnStrn', null, 'NTN / STRN'],
+                    ['receiptShowCashier', 'showRegisterAndCashier', 'Show Cashier'],
+                    ['receiptShowSalesperson', 'showSalesperson', 'Show Salesperson'],
+                    ['receiptShowCustomer', 'showCustomerInfo', 'Show Customer Info'],
+                    ['receiptShowKhataSummary', 'showCustomerAndKhataBalance', 'Show Khata Balance Summary'],
+                    ['showLoyaltyPoints', null, 'Loyalty Points Summary'],
+                    ['showItemSku', null, 'Item SKU Code'],
+                    ['receiptShowImeiSerial', 'showImeiSerials', 'Show IMEI / Serial Numbers'],
+                    ['receiptShowTaxBreakdown', 'showTaxBreakdownTable', 'Show Tax / GST Breakdown'],
+                    ['showPaymentBreakdown', null, 'Payment Breakdown'],
+                    ['enableDigitalInvoiceQr', 'showPaymentQrCode', 'Digital E-Receipt QR'],
+                    ['showFbrFiscalBlock', null, 'FBR Fiscal Block'],
+                    ['showInvoiceBarcode', null, 'Return Barcode'],
+                    ['showPoweredByFooter', null, '"Powered by Dharix"'],
                   ] as const
-                ).map(([key, label]) => (
-                  <label
-                    key={key}
-                    className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-2 text-[13px] font-semibold cursor-pointer hover:bg-muted/30"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={Boolean(receiptCfg[key])}
-                      disabled={!isOwnerOrManager}
-                      onChange={(e) =>
-                        setReceiptCfg((p) => ({
-                          ...p,
-                          [key]: e.target.checked,
-                          ...(key === 'enableDigitalInvoiceQr' ? { showPaymentQrCode: e.target.checked } : {}),
-                        }))
-                      }
-                      className="h-3.5 w-3.5 rounded accent-primary"
-                    />
-                    <span className="truncate">{label}</span>
-                  </label>
-                ))}
+                ).map(([key, aliasKey, label]) => {
+                  const checked = Boolean(
+                    receiptCfg[key] !== undefined
+                      ? receiptCfg[key]
+                      : aliasKey
+                        ? receiptCfg[aliasKey]
+                        : false,
+                  );
+                  return (
+                    <label
+                      key={key}
+                      className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-2 text-[13px] font-semibold cursor-pointer hover:bg-muted/30"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!isOwnerOrManager}
+                        onChange={(e) =>
+                          setReceiptCfg((p) => ({
+                            ...p,
+                            [key]: e.target.checked,
+                            ...(aliasKey ? { [aliasKey]: e.target.checked } : {}),
+                          }))
+                        }
+                        className="h-3.5 w-3.5 rounded accent-[#1D4ED8]"
+                      />
+                      <span className="truncate">{label}</span>
+                    </label>
+                  );
+                })}
               </div>
             </div>
 
@@ -987,10 +1253,10 @@ export function StoreBrandingAndReceiptDesigner({
                   type="button"
                   disabled={saveReceiptMutation.isPending}
                   onClick={() => saveReceiptMutation.mutate()}
-                  className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-primary-foreground shadow-sm hover:opacity-95 disabled:opacity-60 transition-all"
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] hover:brightness-110 px-5 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-60 transition-all"
                 >
                   <Check className="h-4 w-4" />
-                  <span>{saveReceiptMutation.isPending ? 'Saving...' : 'Save Invoice Settings'}</span>
+                  <span>{saveReceiptMutation.isPending ? 'Saving Invoice Design...' : 'Save Invoice Design'}</span>
                 </button>
               )}
             </div>

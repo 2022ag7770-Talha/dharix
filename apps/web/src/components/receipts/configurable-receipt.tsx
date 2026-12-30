@@ -28,6 +28,8 @@ export interface ReceiptDocumentData {
   accentColor?: string;
   address?: string | null;
   phone?: string | null;
+  email?: string | null;
+  website?: string | null;
   registerNumber?: string | null;
   ntn?: string | null;
   strn?: string | null;
@@ -241,9 +243,25 @@ export function ConfigurableReceipt({
   const isKhataTemplate = templateId === 'KHATA_LEDGER_80MM' || templateId === 'A4_WHOLESALE_KHATA';
   const isMiniUltra = templateId === 'MINI_ULTRA_58MM';
 
-  const primary = isMono ? '#000000' : data.primaryColor || '#11284B';
-  const accent = isMono ? '#000000' : data.accentColor || '#059669';
+  const customHex =
+    cfg.receiptAccentColor && /^#[0-9a-fA-F]{6}$/.test(cfg.receiptAccentColor.trim())
+      ? cfg.receiptAccentColor.trim()
+      : null;
+  const primary = isMono ? '#000000' : customHex || data.primaryColor || '#0B1E3B';
+  const accent = isMono ? '#000000' : data.accentColor || '#1D4ED8';
   const invoiceTitle = (cfg.invoiceTitle || 'SALES INVOICE').toUpperCase();
+
+  // Resolve custom receipt content overrides cleanly with store-profile fallbacks
+  const resolvedStoreName = cfg.receiptBusinessName?.trim() || data.storeName;
+  const resolvedTagline = cfg.receiptTagline?.trim() || data.tagline || null;
+  const resolvedAddress = cfg.receiptAddress?.trim() || data.address || null;
+  const resolvedPhone = cfg.receiptPhone?.trim() || data.phone || null;
+  const resolvedEmail = cfg.receiptEmail?.trim() || data.email || null;
+  const resolvedWebsite = cfg.receiptWebsite?.trim() || data.website || null;
+  const resolvedNtn = cfg.receiptNtn?.trim() || cfg.ntnNumber?.trim() || data.ntn || null;
+  const resolvedStrn = cfg.receiptStrn?.trim() || cfg.strnNumber?.trim() || data.strn || null;
+  const resolvedFooterNote = cfg.receiptFooterNote?.trim() || null;
+  const resolvedReturnPolicy = cfg.receiptReturnPolicy?.trim() || null;
 
   const fontSizeClass =
     cfg.fontScale === 'COMPACT'
@@ -265,8 +283,6 @@ export function ConfigurableReceipt({
     : `${origin}/sales?inv=${encodeURIComponent(data.saleNumber)}`;
 
   // FBR block displays ONLY when FBR integration is enabled or template/toggle requests it
-  const resolvedNtn = cfg.ntnNumber || data.ntn || null;
-  const resolvedStrn = cfg.strnNumber || data.strn || null;
   const resolvedPosId = cfg.fbrPosId || data.fbrPosId || null;
   const showFbrBlock = Boolean(
     (cfg.fbrIntegrationEnabled || cfg.showFbrFiscalBlock || isFbrTemplate) &&
@@ -279,10 +295,13 @@ export function ConfigurableReceipt({
       : null);
 
   const showBarcode = Boolean(cfg.showInvoiceBarcode && data.saleNumber && !isMiniUltra);
-  const showCashier = (cfg.showRegisterAndCashier ?? cfg.showCashierAndSalesperson) !== false;
-  const showSalesperson = (cfg.showSalesperson ?? cfg.showCashierAndSalesperson) !== false;
-  const showCustomer = (cfg.showCustomerInfo ?? cfg.showCustomerAndKhataBalance) !== false;
-  const showKhata = cfg.showCustomerAndKhataBalance !== false;
+  const showLogo = (cfg.receiptShowLogo ?? cfg.showStoreLogo) !== false;
+  const showCashier = (cfg.receiptShowCashier ?? cfg.showRegisterAndCashier ?? cfg.showCashierAndSalesperson) !== false;
+  const showSalesperson = (cfg.receiptShowSalesperson ?? cfg.showSalesperson ?? cfg.showCashierAndSalesperson) !== false;
+  const showCustomer = (cfg.receiptShowCustomer ?? cfg.showCustomerInfo ?? cfg.showCustomerAndKhataBalance) !== false;
+  const showTaxBreakdown = (cfg.receiptShowTaxBreakdown ?? cfg.showTaxBreakdownTable) !== false;
+  const showKhata = (cfg.receiptShowKhataSummary ?? cfg.showCustomerAndKhataBalance) !== false;
+  const showImeiSerial = (cfg.receiptShowImeiSerial ?? cfg.showImeiSerials) !== false;
   const showLoyalty = cfg.showLoyaltyPoints !== false;
   const showPaymentBreakdown = (cfg.showPaymentBreakdown ?? true) !== false;
   const showPoweredBy = (cfg.showPoweredByFooter ?? data.showPoweredByDharix ?? true) !== false;
@@ -293,16 +312,16 @@ export function ConfigurableReceipt({
       ? [cfg.customFooterPolicy]
       : [];
 
-  const monogramLetter = (data.storeName || 'D').trim().charAt(0).toUpperCase() || 'D';
+  const monogramLetter = (resolvedStoreName || 'D').trim().charAt(0).toUpperCase() || 'D';
 
   const renderLogo = (sizeClass: string) => {
-    if (!cfg.showStoreLogo) return null;
+    if (!showLogo) return null;
     if (data.logoUrl) {
       return (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={data.logoUrl}
-          alt={data.storeName}
+          alt={resolvedStoreName}
           className={`${sizeClass} rounded-lg object-contain shrink-0`}
         />
       );
@@ -352,13 +371,18 @@ export function ConfigurableReceipt({
                   className={`${isA5 ? 'text-base' : 'text-xl'} font-black uppercase tracking-tight`}
                   style={{ color: primary }}
                 >
-                  {data.storeName}
+                  {resolvedStoreName}
                 </h1>
-                {data.tagline && <p className="text-xs font-medium text-slate-500">{data.tagline}</p>}
+                {resolvedTagline && <p className="text-xs font-medium text-slate-500">{resolvedTagline}</p>}
                 {cfg.showStoreAddressAndPhone && (
                   <div className="mt-1 text-[11px] text-slate-600 space-y-0.5">
-                    {data.address && <p>{data.address}</p>}
-                    {data.phone && <p>Tel: {data.phone}</p>}
+                    {resolvedAddress && <p>{resolvedAddress}</p>}
+                    {resolvedPhone && <p>Tel: {resolvedPhone}</p>}
+                    {(resolvedEmail || resolvedWebsite) && (
+                      <p className="text-[10px] text-slate-500">
+                        {[resolvedEmail, resolvedWebsite].filter(Boolean).join('  ·  ')}
+                      </p>
+                    )}
                   </div>
                 )}
                 {cfg.showNtnStrn && (resolvedNtn || resolvedStrn) && (
@@ -446,7 +470,7 @@ export function ConfigurableReceipt({
                 {isWarrantyA4 && <th className="py-2 px-2">IMEI / Serial &amp; Warranty</th>}
                 <th className="py-2 px-2 text-center">Qty</th>
                 <th className="py-2 px-2 text-right">Rate</th>
-                {cfg.showTaxBreakdownTable && <th className="py-2 px-2 text-right">GST</th>}
+                {showTaxBreakdown && <th className="py-2 px-2 text-right">GST</th>}
                 <th className="py-2 px-2 text-right">Amount</th>
               </tr>
             </thead>
@@ -458,7 +482,7 @@ export function ConfigurableReceipt({
                     {cfg.showItemSku && item.sku && (
                       <p className="font-mono text-[10px] text-slate-500">SKU: {item.sku}</p>
                     )}
-                    {!isWarrantyA4 && cfg.showImeiSerials && item.serialNumbers && item.serialNumbers.length > 0 && (
+                    {!isWarrantyA4 && showImeiSerial && item.serialNumbers && item.serialNumbers.length > 0 && (
                       <div className="mt-1 inline-block rounded bg-amber-50 border border-amber-300 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-900">
                         IMEI/Serial: {item.serialNumbers.join(', ')}
                       </div>
@@ -466,7 +490,7 @@ export function ConfigurableReceipt({
                   </td>
                   {isWarrantyA4 && (
                     <td className="py-2.5 px-2">
-                      {item.serialNumbers && item.serialNumbers.length > 0 ? (
+                      {showImeiSerial && item.serialNumbers && item.serialNumbers.length > 0 ? (
                         <div className="font-mono text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded px-1.5 py-0.5 inline-block">
                           {item.serialNumbers.join(', ')}
                         </div>
@@ -480,7 +504,7 @@ export function ConfigurableReceipt({
                   )}
                   <td className="py-2.5 px-2 text-center font-mono tabular-nums">{item.quantity}</td>
                   <td className="py-2.5 px-2 text-right font-mono tabular-nums">{fmtRs(item.unitPrice)}</td>
-                  {cfg.showTaxBreakdownTable && (
+                  {showTaxBreakdown && (
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600">
                       {item.taxAmount ? `${fmtRs(item.taxAmount)} (${item.taxRate ?? 0}%)` : '0%'}
                     </td>
@@ -586,7 +610,7 @@ export function ConfigurableReceipt({
                   <span className="font-mono tabular-nums">-{fmtRs(data.discount)}</span>
                 </div>
               )}
-              {cfg.showTaxBreakdownTable && data.taxAmount > 0 && (
+              {showTaxBreakdown && data.taxAmount > 0 && (
                 <div className="flex justify-between">
                   <span className="text-slate-600">GST / Sales Tax</span>
                   <span className="font-mono tabular-nums">{fmtRs(data.taxAmount)}</span>
@@ -622,8 +646,14 @@ export function ConfigurableReceipt({
             </div>
           </div>
 
-          {/* Numbered Terms & Signatures */}
+          {/* Numbered Terms, Return Policy, Footer Note & Signatures */}
           <div className="mt-6 pt-4 border-t border-dashed border-slate-300 space-y-4">
+            {resolvedReturnPolicy && (
+              <div className="rounded-lg border px-3 py-2 text-[10px] font-semibold" style={{ borderColor: `${primary}40`, backgroundColor: `${primary}08`, color: primary }}>
+                <span className="uppercase tracking-wider font-black mr-1.5">Return / Warranty Policy:</span>
+                <span className="text-slate-700 font-medium">{resolvedReturnPolicy}</span>
+              </div>
+            )}
             {clauses.length > 0 && (
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
@@ -640,6 +670,9 @@ export function ConfigurableReceipt({
               <div className="border-t border-slate-400 pt-1.5">Authorized Store Stamp &amp; Signature</div>
               <div className="border-t border-slate-400 pt-1.5">Customer Signature</div>
             </div>
+            {resolvedFooterNote && (
+              <p className="text-center text-[11px] font-bold text-slate-700 pt-1">{resolvedFooterNote}</p>
+            )}
             {showPoweredBy && (
               <p className="text-center text-[9px] text-slate-400">Powered by Dharix Retail ERP &amp; POS</p>
             )}
@@ -687,18 +720,23 @@ export function ConfigurableReceipt({
             {!isMiniUltra && renderLogo(is58mm ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-sm')}
             <div>
               <h1 className="font-black uppercase tracking-wider text-sm" style={{ color: primary }}>
-                {data.storeName}
+                {resolvedStoreName}
               </h1>
-              {data.tagline && !is58mm && (
-                <p className="text-[9px] font-medium text-slate-500">{data.tagline}</p>
+              {resolvedTagline && !is58mm && (
+                <p className="text-[9px] font-medium text-slate-500">{resolvedTagline}</p>
               )}
             </div>
           </div>
 
           {cfg.showStoreAddressAndPhone && !isMiniUltra && (
             <div className="text-[9px] text-slate-600 space-y-0.5">
-              {data.address && <p>{data.address}</p>}
-              {data.phone && <p>Tel: {data.phone}</p>}
+              {resolvedAddress && <p>{resolvedAddress}</p>}
+              {resolvedPhone && <p>Tel: {resolvedPhone}</p>}
+              {(resolvedEmail || resolvedWebsite) && (
+                <p className="text-[8px] text-slate-500">
+                  {[resolvedEmail, resolvedWebsite].filter(Boolean).join(' · ')}
+                </p>
+              )}
             </div>
           )}
 
@@ -806,11 +844,11 @@ export function ConfigurableReceipt({
                     {item.quantity} × {fmtRs(item.unitPrice)}
                     {cfg.showItemSku && item.sku && !is58mm ? ` · ${item.sku}` : ''}
                   </span>
-                  {cfg.showTaxBreakdownTable && (item.taxAmount ?? 0) > 0 && !isMiniUltra && (
+                  {showTaxBreakdown && (item.taxAmount ?? 0) > 0 && !isMiniUltra && (
                     <span>GST {item.taxRate ?? 0}%</span>
                   )}
                 </div>
-                {cfg.showImeiSerials && item.serialNumbers && item.serialNumbers.length > 0 && (
+                {showImeiSerial && item.serialNumbers && item.serialNumbers.length > 0 && (
                   <div
                     className={`mt-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold ${
                       isMono
@@ -842,7 +880,7 @@ export function ConfigurableReceipt({
               <span className="tabular-nums">-{fmtRs(data.discount)}</span>
             </div>
           )}
-          {cfg.showTaxBreakdownTable && data.taxAmount > 0 && !isMiniUltra && (
+          {showTaxBreakdown && data.taxAmount > 0 && !isMiniUltra && (
             <div className="flex justify-between text-[10px]">
               <span>Sales Tax / GST</span>
               <span className="tabular-nums">{fmtRs(data.taxAmount)}</span>
@@ -1014,8 +1052,11 @@ export function ConfigurableReceipt({
           </div>
         )}
 
-        {/* Numbered Terms & Warranty Clauses */}
-        <div className="space-y-1 pt-1.5 border-t border-dashed border-slate-400 text-[8.5px] text-slate-600">
+        {/* Return Policy, Numbered Terms & Custom Footer Note */}
+        <div className="space-y-1.5 pt-1.5 border-t border-dashed border-slate-400 text-[8.5px] text-slate-600">
+          {resolvedReturnPolicy && !isMiniUltra && (
+            <p className="text-center font-semibold text-slate-700 leading-snug">{resolvedReturnPolicy}</p>
+          )}
           {clauses.length > 0 && !isMiniUltra && (
             <div
               className={
@@ -1034,8 +1075,11 @@ export function ConfigurableReceipt({
               </ol>
             </div>
           )}
+          {resolvedFooterNote && (
+            <p className="text-center text-[9.5px] font-bold text-slate-800 pt-0.5">{resolvedFooterNote}</p>
+          )}
           {showPoweredBy && (
-            <p className="text-center text-[8px] text-slate-400 pt-1">Powered by Dharix Retail ERP</p>
+            <p className="text-center text-[8px] text-slate-400 pt-0.5">Powered by Dharix Retail ERP</p>
           )}
         </div>
       </div>

@@ -62,6 +62,24 @@ export interface StoreReceiptConfigData {
   termsAndConditions?: string[] | null;
   termsClausesJson?: string[] | null;
   fontScale: 'COMPACT' | 'NORMAL' | 'LARGE' | string;
+  receiptBusinessName?: string | null;
+  receiptTagline?: string | null;
+  receiptAddress?: string | null;
+  receiptPhone?: string | null;
+  receiptEmail?: string | null;
+  receiptWebsite?: string | null;
+  receiptNtn?: string | null;
+  receiptStrn?: string | null;
+  receiptFooterNote?: string | null;
+  receiptReturnPolicy?: string | null;
+  receiptAccentColor?: string | null;
+  receiptShowLogo?: boolean;
+  receiptShowCashier?: boolean;
+  receiptShowSalesperson?: boolean;
+  receiptShowCustomer?: boolean;
+  receiptShowTaxBreakdown?: boolean;
+  receiptShowKhataSummary?: boolean;
+  receiptShowImeiSerial?: boolean;
 }
 
 export const DEFAULT_TERMS_CLAUSES: string[] = [
@@ -136,6 +154,24 @@ export const DEFAULT_STORE_RECEIPT_CONFIG: StoreReceiptConfigData = {
   customFooterPolicy: '7-Day Warranty on Box-Packed Items. No Cash Refund without Original Receipt.',
   termsClausesJson: [...DEFAULT_TERMS_CLAUSES],
   fontScale: 'NORMAL',
+  receiptBusinessName: '',
+  receiptTagline: '',
+  receiptAddress: '',
+  receiptPhone: '',
+  receiptEmail: '',
+  receiptWebsite: '',
+  receiptNtn: '',
+  receiptStrn: '',
+  receiptFooterNote: 'Thank you for shopping with us!',
+  receiptReturnPolicy: '7-day exchange with original box and receipt.',
+  receiptAccentColor: '#0B1E3B',
+  receiptShowLogo: true,
+  receiptShowCashier: true,
+  receiptShowSalesperson: true,
+  receiptShowCustomer: true,
+  receiptShowTaxBreakdown: true,
+  receiptShowKhataSummary: true,
+  receiptShowImeiSerial: true,
 };
 
 export function normalizeTemplateId(raw?: string | null): ReceiptTemplateId {

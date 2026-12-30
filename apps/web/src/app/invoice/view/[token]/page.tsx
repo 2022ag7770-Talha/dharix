@@ -130,8 +130,16 @@ export default function PublicDigitalInvoicePage({ params }: { params: { token: 
     );
   }
 
-  const storeName = invoice.store?.displayName || invoice.store?.name || invoice.business?.name || 'Dharix Store';
-  const primaryColor = invoice.store?.primaryColor || '#11284B';
+  const storeName =
+    invoice.store?.receiptConfig?.receiptBusinessName?.trim() ||
+    invoice.store?.displayName ||
+    invoice.store?.name ||
+    invoice.business?.name ||
+    'Dharix Store';
+  const primaryColor =
+    invoice.store?.receiptConfig?.receiptAccentColor?.trim() ||
+    invoice.store?.primaryColor ||
+    '#0B1E3B';
   const accentColor = invoice.store?.accentColor || '#059669';
 
   const receiptDoc: ReceiptDocumentData = {

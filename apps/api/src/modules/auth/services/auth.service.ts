@@ -114,6 +114,24 @@ export interface StoreReceiptConfigSummary {
   customFooterPolicy: string;
   termsClausesJson?: unknown;
   fontScale: string;
+  receiptBusinessName?: string | null;
+  receiptTagline?: string | null;
+  receiptAddress?: string | null;
+  receiptPhone?: string | null;
+  receiptEmail?: string | null;
+  receiptWebsite?: string | null;
+  receiptNtn?: string | null;
+  receiptStrn?: string | null;
+  receiptFooterNote?: string | null;
+  receiptReturnPolicy?: string | null;
+  receiptAccentColor?: string | null;
+  receiptShowLogo?: boolean;
+  receiptShowCashier?: boolean;
+  receiptShowSalesperson?: boolean;
+  receiptShowCustomer?: boolean;
+  receiptShowTaxBreakdown?: boolean;
+  receiptShowKhataSummary?: boolean;
+  receiptShowImeiSerial?: boolean;
 }
 
 export interface StoreSummary {
