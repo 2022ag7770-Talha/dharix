@@ -39,7 +39,9 @@ export default function LoginPage() {
   const [storeName, setStoreName] = useState('');
   const [storeNameError, setStoreNameError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
+  const [identifierError, setIdentifierError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [rememberMe, setRememberMe] = useState(true);
   const [offlineMode, setOfflineMode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -122,10 +124,28 @@ export default function LoginPage() {
   const handleLoginSubmit = async () => {
     setError(null);
     setStoreNameError(null);
+    setIdentifierError(null);
+    setPasswordError(null);
     setResendNotice(null);
 
+    let hasClientError = false;
     if (!isPlatformLogin && !storeName.trim()) {
       setStoreNameError('Please enter your Store / Business Name.');
+      hasClientError = true;
+    }
+    if (!email.trim()) {
+      setIdentifierError(
+        isPlatformLogin
+          ? 'Please enter your Platform Admin or Dharix Manager email address.'
+          : 'Please enter your Email, Phone number, or Store Staff ID (e.g. OWN-001, MGR-001, SLS-001).',
+      );
+      hasClientError = true;
+    }
+    if (!password) {
+      setPasswordError('Please enter your password.');
+      hasClientError = true;
+    }
+    if (hasClientError) {
       return;
     }
 
@@ -153,7 +173,7 @@ export default function LoginPage() {
           typeof data?.message === 'string'
             ? data.message
             : Array.isArray(data?.message)
-              ? data.message[0]
+              ? data.message.join(', ')
               : 'Invalid credentials. Please verify your email / Staff ID and password.';
         throw new Error(msg);
       }
@@ -669,6 +689,7 @@ export default function LoginPage() {
                     onChange={(e) => {
                       const next = e.target.value;
                       setEmail(next);
+                      if (identifierError) setIdentifierError(null);
                       if (isPlatformEmail(next)) {
                         setStoreName('');
                         setStoreNameError(null);
@@ -677,9 +698,19 @@ export default function LoginPage() {
                     placeholder={isPlatformLogin ? 'name@dharix.com' : 'OWN-001, 03001234567, or owner@business.pk'}
                     required
                     disabled={isLoading}
-                    className="w-full h-11 pl-11 pr-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/70 text-slate-900 dark:text-white text-sm shadow-xs transition-all focus:bg-white dark:focus:bg-slate-950 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 placeholder:text-slate-600 dark:placeholder:text-slate-600"
+                    aria-invalid={Boolean(identifierError)}
+                    className={`w-full h-11 pl-11 pr-4 rounded-xl border bg-slate-50/70 dark:bg-slate-950/70 text-slate-900 dark:text-white text-sm shadow-xs transition-all focus:bg-white dark:focus:bg-slate-950 placeholder:text-slate-600 dark:placeholder:text-slate-600 ${
+                      identifierError
+                        ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-2 focus:ring-red-500/20'
+                        : 'border-slate-300 dark:border-slate-700 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20'
+                    }`}
                   />
                 </div>
+                {identifierError && (
+                  <p className="text-xs font-semibold text-[#DC2626]" role="alert">
+                    {identifierError}
+                  </p>
+                )}
               </div>
 
               {/* Field 3: Password */}
@@ -697,11 +728,19 @@ export default function LoginPage() {
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (passwordError) setPasswordError(null);
+                    }}
                     placeholder="••••••••"
                     required
                     disabled={isLoading}
-                    className="w-full h-11 pl-11 pr-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/70 text-slate-900 dark:text-white text-sm shadow-xs transition-all focus:bg-white dark:focus:bg-slate-950 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 placeholder:text-slate-600 dark:placeholder:text-slate-600"
+                    aria-invalid={Boolean(passwordError)}
+                    className={`w-full h-11 pl-11 pr-11 rounded-xl border bg-slate-50/70 dark:bg-slate-950/70 text-slate-900 dark:text-white text-sm shadow-xs transition-all focus:bg-white dark:focus:bg-slate-950 placeholder:text-slate-600 dark:placeholder:text-slate-600 ${
+                      passwordError
+                        ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-2 focus:ring-red-500/20'
+                        : 'border-slate-300 dark:border-slate-700 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20'
+                    }`}
                   />
                   <button
                     type="button"
@@ -712,6 +751,11 @@ export default function LoginPage() {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                {passwordError && (
+                  <p className="text-xs font-semibold text-[#DC2626]" role="alert">
+                    {passwordError}
+                  </p>
+                )}
               </div>
 
               {/* Options: Remember Me & Offline Counter */}

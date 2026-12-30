@@ -10,6 +10,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { DEFAULT_SYSTEM_ROLES } from '../../../common/constants/app.constants';
 import {
   isCompanyTrialExpired,
@@ -63,9 +64,19 @@ export interface TwoFactorChallengeResult {
 export interface RegisterInput {
   email: string;
   password: string;
-  name: string;
-  businessName: string;
+  name?: string;
+  ownerName?: string;
+  businessName?: string;
+  companyName?: string;
   city?: string;
+  branchCity?: string;
+  address?: string;
+  branchAddress?: string;
+  phone?: string;
+  businessType?: 'SUPERMARKET' | 'PHARMACY' | 'APPAREL' | 'ELECTRONICS' | 'BAKERY_GENERAL' | 'SIMPLE_SHOP';
+  selectedPlanTier?: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+  ntnNumber?: string;
+  referredByManagerId?: string;
   storeName?: string;
 }
 
@@ -2223,6 +2234,16 @@ export class AuthService {
 
   async register(data: RegisterInput, meta?: RequestMeta): Promise<LoginResult> {
     const cleanEmail = data.email.trim().toLowerCase();
+    const ownerName = (data.ownerName || data.name || '').trim();
+    const companyName = (data.companyName || data.businessName || '').trim();
+
+    if (ownerName.length < 2) {
+      throw new BadRequestException('Owner full name must be at least 2 characters.');
+    }
+    if (companyName.length < 2) {
+      throw new BadRequestException('Company / Store name must be at least 2 characters.');
+    }
+
     const pwCheck = validateStrongPassword(data.password);
     if (!pwCheck.valid) {
       throw new BadRequestException(`Password must contain ${pwCheck.errors.join(', ')}.`);
@@ -2230,121 +2251,233 @@ export class AuthService {
 
     const existing = await this.prisma.user.findFirst({ where: { email: cleanEmail } });
     if (existing) {
-      throw new ConflictException('Email already registered');
+      throw new ConflictException('An account with this email address is already registered.');
     }
 
-    const baseSlug = this.slugify(data.businessName);
-    const existingSlug = await this.prisma.business.findFirst({
-      where: { slug: baseSlug },
-    });
-    if (existingSlug) {
-      throw new ConflictException('Business name already taken');
+    const rawPhone = data.phone?.trim() || null;
+    const normalizedPhone = rawPhone ? normalizePhoneE164(rawPhone) : null;
+    if (normalizedPhone) {
+      const existingPhone = await this.prisma.user.findFirst({
+        where: { phoneNumber: normalizedPhone },
+      });
+      if (existingPhone) {
+        throw new ConflictException('This phone / WhatsApp number is already registered with another account.');
+      }
+    }
+
+    const baseSlug = this.slugify(companyName);
+    const [existingSlug, existingCompanyName] = await Promise.all([
+      this.prisma.business.findFirst({ where: { slug: baseSlug } }),
+      this.prisma.company.findFirst({ where: { name: { equals: companyName, mode: 'insensitive' } } }),
+    ]);
+    if (existingSlug || existingCompanyName) {
+      throw new ConflictException('A store or company with this name is already registered. Please choose another name.');
+    }
+
+    // Validate selectedPlanTier against active PlatformPlanConfig tiers
+    const requestedTier = (data.selectedPlanTier || 'TRIAL').toUpperCase() as
+      | 'TRIAL'
+      | 'SIMPLE_SHOP'
+      | 'BASIC'
+      | 'PRO'
+      | 'ENTERPRISE';
+    const validTiers = new Set(['TRIAL', 'SIMPLE_SHOP', 'BASIC', 'PRO', 'ENTERPRISE']);
+    if (!validTiers.has(requestedTier)) {
+      throw new BadRequestException('Invalid subscription plan selected. Please choose an active plan.');
+    }
+
+    let selectedPlanCfg: {
+      tier: string;
+      maxStores: number | null;
+      maxUsersPerStore: number | null;
+      featureFlags: unknown;
+      isActive: boolean;
+    } | null = null;
+    let trialPlanCfg: { featureFlags: unknown; maxStores: number | null; maxUsersPerStore: number | null } | null =
+      null;
+
+    if (typeof this.prisma.platformPlanConfig?.findMany === 'function') {
+      const allConfigs = await this.prisma.platformPlanConfig.findMany();
+      if (allConfigs.length > 0) {
+        const matched = allConfigs.find((c) => c.tier === requestedTier);
+        if (!matched || !matched.isActive) {
+          throw new BadRequestException(
+            `The selected subscription plan (${requestedTier}) is currently unavailable. Please choose another plan.`,
+          );
+        }
+        selectedPlanCfg = matched;
+        trialPlanCfg = allConfigs.find((c) => c.tier === 'TRIAL') ?? matched;
+      }
+    }
+
+    // Validate optional DHARIX_MANAGER referral ID
+    const rawReferral = data.referredByManagerId?.trim() || '';
+    let verifiedManagerId: string | null = null;
+    if (rawReferral) {
+      const cleanRefLower = rawReferral.toLowerCase();
+      const managers = await this.prisma.user.findMany({
+        where: { isDharixManager: true, isActive: true },
+        select: { id: true, email: true, name: true },
+      });
+      const strippedPrefix = cleanRefLower.replace(/^dm[-_]?/i, '');
+      const matchedManager = managers.find(
+        (m) =>
+          m.id.toLowerCase() === cleanRefLower ||
+          m.email.toLowerCase() === cleanRefLower ||
+          (strippedPrefix.length >= 6 && m.id.toLowerCase().startsWith(strippedPrefix)),
+      );
+      if (!matchedManager) {
+        throw new BadRequestException(
+          'Invalid Dharix Manager referral ID. Please verify the ID/email with your representative or leave it blank.',
+        );
+      }
+      verifiedManagerId = matchedManager.id;
     }
 
     const passwordHash = await this.hashService.hash(data.password);
-    const city = data.city?.trim() || 'Lahore';
-    const initialStoreName = data.storeName?.trim() || data.businessName.trim();
-    const trialPlanCfg =
-      typeof this.prisma.platformPlanConfig?.findUnique === 'function'
-        ? await this.prisma.platformPlanConfig.findUnique({ where: { tier: 'TRIAL' } })
-        : null;
+    const branchCity = (data.branchCity || data.city || '').trim() || 'Lahore';
+    const branchAddress = (data.branchAddress || data.address || '').trim() || null;
+    const cleanNtn = data.ntnNumber?.trim() || null;
+    const cleanBusinessType = data.businessType || null;
+    const initialStoreName = data.storeName?.trim() || companyName;
+
     const trialFlags = (trialPlanCfg?.featureFlags ?? {}) as Record<string, unknown>;
     const trialDays = Math.max(1, Number(trialFlags.trialDurationDays ?? 3) || 3);
     const trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
-    const trialMaxStores = trialPlanCfg ? trialPlanCfg.maxStores : 1;
-    const trialMaxUsers = trialPlanCfg ? trialPlanCfg.maxUsersPerStore : 2;
+    const planMaxStores = selectedPlanCfg ? selectedPlanCfg.maxStores : 1;
+    const planMaxUsers = selectedPlanCfg ? selectedPlanCfg.maxUsersPerStore : 2;
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const business = await tx.business.create({
-        data: {
-          name: data.businessName.trim(),
-          slug: baseSlug,
-          address: city,
-        },
-      });
+    let result: {
+      user: { id: string };
+      business: { id: string };
+      initialStore: { id: string };
+    };
 
-      const ownerRole = await tx.role.create({
-        data: {
-          businessId: business.id,
-          name: DEFAULT_SYSTEM_ROLES.OWNER.name,
-          description: DEFAULT_SYSTEM_ROLES.OWNER.description,
-          isSystem: true,
-          permissions: DEFAULT_SYSTEM_ROLES.OWNER.permissions,
-        },
-      });
-
-      for (const roleDef of [
-        DEFAULT_SYSTEM_ROLES.ADMIN,
-        DEFAULT_SYSTEM_ROLES.STORE_MANAGER,
-        DEFAULT_SYSTEM_ROLES.CASHIER,
-      ]) {
-        await tx.role.create({
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        const business = await tx.business.create({
           data: {
-            businessId: business.id,
-            name: roleDef.name,
-            description: roleDef.description,
-            isSystem: true,
-            permissions: roleDef.permissions,
+            name: companyName,
+            slug: baseSlug,
+            address: branchAddress || branchCity,
+            phone: normalizedPhone || rawPhone || undefined,
+            ntn: cleanNtn || undefined,
           },
         });
+
+        const ownerRole = await tx.role.create({
+          data: {
+            businessId: business.id,
+            name: DEFAULT_SYSTEM_ROLES.OWNER.name,
+            description: DEFAULT_SYSTEM_ROLES.OWNER.description,
+            isSystem: true,
+            permissions: DEFAULT_SYSTEM_ROLES.OWNER.permissions,
+          },
+        });
+
+        for (const roleDef of [
+          DEFAULT_SYSTEM_ROLES.ADMIN,
+          DEFAULT_SYSTEM_ROLES.STORE_MANAGER,
+          DEFAULT_SYSTEM_ROLES.CASHIER,
+        ]) {
+          await tx.role.create({
+            data: {
+              businessId: business.id,
+              name: roleDef.name,
+              description: roleDef.description,
+              isSystem: true,
+              permissions: roleDef.permissions,
+            },
+          });
+        }
+
+        const user = await tx.user.create({
+          data: {
+            email: cleanEmail,
+            phoneNumber: normalizedPhone || undefined,
+            name: ownerName,
+            passwordHash,
+          },
+        });
+
+        await tx.businessMembership.create({
+          data: {
+            userId: user.id,
+            businessId: business.id,
+            roleId: ownerRole.id,
+            isActive: true,
+          },
+        });
+
+        // Create Company with selected plan tier, store metadata, and optional manager referral
+        const company = await tx.company.create({
+          data: {
+            businessId: business.id,
+            name: companyName,
+            ownerUserId: user.id,
+            planTier: requestedTier,
+            subscriptionStatus: 'TRIALING',
+            trialEndsAt,
+            maxStores: planMaxStores,
+            maxUsersPerStore: planMaxUsers,
+            businessType: cleanBusinessType,
+            phone: normalizedPhone || rawPhone,
+            address: branchAddress,
+            ntnNumber: cleanNtn,
+            referredByManagerId: verifiedManagerId,
+          },
+        });
+
+        if (verifiedManagerId && typeof tx.managerCompanyAssignment?.create === 'function') {
+          await tx.managerCompanyAssignment.create({
+            data: {
+              dharixManagerUserId: verifiedManagerId,
+              companyId: company.id,
+            },
+          });
+        }
+
+        // Create initial Store / Branch
+        const initialStore = await tx.store.create({
+          data: {
+            companyId: company.id,
+            name: initialStoreName,
+            displayName: initialStoreName,
+            city: branchCity,
+            address: branchAddress || undefined,
+            phone: normalizedPhone || rawPhone || undefined,
+            registerNumber: 'Register #1',
+            isActive: true,
+          },
+        });
+
+        // Assign creator as COMPANY_OWNER (storeId = null -> access to all branches)
+        await tx.storeUser.create({
+          data: {
+            userId: user.id,
+            companyId: company.id,
+            storeId: null,
+            role: 'COMPANY_OWNER',
+            storeStaffCode: 'OWN-001',
+            isActive: true,
+          },
+        });
+
+        return { user, business, initialStore };
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const targets = Array.isArray(err.meta?.target) ? err.meta.target.join(',') : String(err.meta?.target || '');
+        if (targets.includes('email')) {
+          throw new ConflictException('An account with this email address is already registered.');
+        }
+        if (targets.includes('phoneNumber')) {
+          throw new ConflictException('This phone / WhatsApp number is already registered with another account.');
+        }
+        throw new ConflictException('A store or company with this name is already registered.');
       }
-
-      const user = await tx.user.create({
-        data: {
-          email: cleanEmail,
-          name: data.name.trim(),
-          passwordHash,
-        },
-      });
-
-      await tx.businessMembership.create({
-        data: {
-          userId: user.id,
-          businessId: business.id,
-          roleId: ownerRole.id,
-          isActive: true,
-        },
-      });
-
-      // Create Company on configured Free Trial plan
-      const company = await tx.company.create({
-        data: {
-          businessId: business.id,
-          name: data.businessName.trim(),
-          ownerUserId: user.id,
-          planTier: 'TRIAL',
-          subscriptionStatus: 'TRIALING',
-          trialEndsAt,
-          maxStores: trialMaxStores,
-          maxUsersPerStore: trialMaxUsers,
-        },
-      });
-
-      // Create initial Store / Branch
-      const initialStore = await tx.store.create({
-        data: {
-          companyId: company.id,
-          name: initialStoreName,
-          city,
-          registerNumber: 'Register #1',
-          isActive: true,
-        },
-      });
-
-      // Assign creator as COMPANY_OWNER (storeId = null -> access to all branches)
-      await tx.storeUser.create({
-        data: {
-          userId: user.id,
-          companyId: company.id,
-          storeId: null,
-          role: 'COMPANY_OWNER',
-          storeStaffCode: 'OWN-001',
-          isActive: true,
-        },
-      });
-
-      return { user, business, ownerRole, initialStore };
-    });
+      throw err;
+    }
 
     return this.buildSessionResponse(result.user.id, result.business.id, result.initialStore.id, {
       ...meta,

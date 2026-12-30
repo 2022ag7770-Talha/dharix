@@ -39,17 +39,61 @@ export class RegisterDto {
   @MinLength(8)
   password!: string;
 
+  @IsOptional()
   @IsString()
   @MinLength(2)
-  name!: string;
+  name?: string;
 
+  @IsOptional()
   @IsString()
   @MinLength(2)
-  businessName!: string;
+  ownerName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  businessName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  companyName?: string;
 
   @IsOptional()
   @IsString()
   city?: string;
+
+  @IsOptional()
+  @IsString()
+  branchCity?: string;
+
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  branchAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsIn(['SUPERMARKET', 'PHARMACY', 'APPAREL', 'ELECTRONICS', 'BAKERY_GENERAL', 'SIMPLE_SHOP'])
+  businessType?: 'SUPERMARKET' | 'PHARMACY' | 'APPAREL' | 'ELECTRONICS' | 'BAKERY_GENERAL' | 'SIMPLE_SHOP';
+
+  @IsOptional()
+  @IsIn(['TRIAL', 'SIMPLE_SHOP', 'BASIC', 'PRO', 'ENTERPRISE'])
+  selectedPlanTier?: 'TRIAL' | 'SIMPLE_SHOP' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+
+  @IsOptional()
+  @IsString()
+  ntnNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  referredByManagerId?: string;
 
   @IsOptional()
   @IsString()
