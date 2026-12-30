@@ -11,6 +11,8 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
+import { generateSecret, verifySync } from 'otplib';
+import * as QRCode from 'qrcode';
 import { DEFAULT_SYSTEM_ROLES } from '../../../common/constants/app.constants';
 import {
   isCompanyTrialExpired,
@@ -57,6 +59,7 @@ export interface TwoFactorChallengeResult {
   maskedEmail: string;
   maskedDestination: string;
   hasTotp: boolean;
+  totpEnabled?: boolean;
   expiresInSeconds: number;
   deliveryMode?: string;
 }
@@ -1088,6 +1091,7 @@ export class AuthService {
         twoFactorEnabled: true,
         twoFactorMethod: true,
         twoFactorChannel: true,
+        totpEnabled: true,
         totpSecret: true,
       },
     });
@@ -1095,7 +1099,8 @@ export class AuthService {
 
     const effectiveSuperAdmin = Boolean(dbUser.isSuperAdmin && isMasterSuperAdminEmail(dbUser.email));
     const isPlatformMandatory2fa = effectiveSuperAdmin || Boolean(dbUser.isDharixManager);
-    const requires2fa = isPlatformMandatory2fa || Boolean(dbUser.twoFactorEnabled);
+    const hasLinkedTotp = Boolean(dbUser.totpSecret && (dbUser.totpEnabled || dbUser.twoFactorMethod === 'BOTH' || dbUser.twoFactorMethod === 'TOTP'));
+    const requires2fa = isPlatformMandatory2fa || Boolean(dbUser.twoFactorEnabled) || hasLinkedTotp;
 
     if (requires2fa) {
       const now = new Date();
@@ -1184,17 +1189,17 @@ export class AuthService {
         meta,
       });
 
-      const resolvedChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' =
-        dbUser.totpSecret && dbUser.twoFactorChannel === 'TOTP' ? 'TOTP' : deliveryChannel;
+      const resolvedChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' = hasLinkedTotp ? 'TOTP' : deliveryChannel;
 
       return {
         requiresTwoFactor: true,
         challengeToken,
         channel: resolvedChannel,
-        method: dbUser.totpSecret ? 'BOTH' : 'EMAIL_OTP',
+        method: hasLinkedTotp ? 'BOTH' : 'EMAIL_OTP',
         maskedEmail: maskedDestination,
         maskedDestination,
-        hasTotp: Boolean(dbUser.totpSecret),
+        hasTotp: hasLinkedTotp,
+        totpEnabled: hasLinkedTotp,
         expiresInSeconds: ttlMinutes * 60,
         deliveryMode: dispatch.mode,
       };
@@ -1288,11 +1293,16 @@ export class AuthService {
     if (verifyOtpWithSecret(cleanCode, challenge.codeHash, challengeToken)) {
       verifiedBy = 'EMAIL_OTP';
     }
-    // 2. Check RFC 6238 Authenticator App TOTP
-    if (!verifiedBy && dbUser.totpSecret) {
+    // 2. Check RFC 6238 Authenticator App TOTP via otplib (±1 time-step tolerance)
+    if (!verifiedBy && dbUser.totpSecret && (dbUser.totpEnabled || dbUser.twoFactorMethod === 'BOTH' || dbUser.twoFactorMethod === 'TOTP')) {
       try {
         const plainSecret = decryptSecret(dbUser.totpSecret);
-        if (verifyTotpCode(plainSecret, cleanCode, 1)) {
+        const totpResult = verifySync({
+          secret: plainSecret,
+          token: cleanCode.replace(/\s+/g, ''),
+          epochTolerance: 30,
+        });
+        if (totpResult?.valid) {
           verifiedBy = 'TOTP';
         }
       } catch {
@@ -1523,6 +1533,7 @@ export class AuthService {
         twoFactorEnabled: true,
         twoFactorMethod: true,
         twoFactorChannel: true,
+        totpEnabled: true,
         totpSecret: true,
         twoFactorRecoveryCodes: true,
         tokenVersion: true,
@@ -1572,7 +1583,8 @@ export class AuthService {
           ? user.twoFactorChannel
           : 'EMAIL'
         : user.twoFactorChannel || 'NONE',
-      hasTotpConfigured: Boolean(user.totpSecret),
+      totpEnabled: Boolean(user.totpSecret && (user.totpEnabled || user.twoFactorMethod === 'BOTH' || user.twoFactorMethod === 'TOTP')),
+      hasTotpConfigured: Boolean(user.totpSecret && (user.totpEnabled || user.twoFactorMethod === 'BOTH' || user.twoFactorMethod === 'TOTP')),
       recoveryCodesRemaining: user.twoFactorRecoveryCodes?.length ?? 0,
       tokenVersion: user.tokenVersion,
       enforceSingleIp: strictIpLockEnabled,
@@ -1642,52 +1654,181 @@ export class AuthService {
     });
     if (!user) throw new UnauthorizedException('User not found');
 
-    const secret = generateBase32Secret(20);
-    const otpauthUri = buildTotpUri(secret, user.email, 'Dharix Retail ERP');
+    const secret = generateSecret();
+    const otpauthUrl = `otpauth://totp/Dharix:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Dharix`;
+    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl, {
+      width: 240,
+      margin: 2,
+      color: {
+        dark: '#0B1E3B',
+        light: '#FFFFFF',
+      },
+    });
+
+    // Store encrypted pending secret in PostgreSQL WITHOUT enabling TOTP until verified
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        totpPendingSecret: encryptSecret(secret),
+      },
+    });
+
     return {
+      qrCodeDataUrl,
+      manualKey: secret,
+      otpauthUrl,
+      // Backward-compatible aliases
       secret,
-      otpauthUri,
+      otpauthUri: otpauthUrl,
       email: user.email,
-      issuer: 'Dharix Retail ERP',
+      issuer: 'Dharix',
     };
   }
 
-  async confirmTotpSetup(userId: string, secret: string, code: string, meta?: RequestMeta) {
-    const cleanSecret = String(secret || '').trim().toUpperCase();
-    if (!cleanSecret || cleanSecret.length < 16) {
-      throw new BadRequestException('Invalid TOTP secret');
+  async verifyTotpSetup(
+    userId: string,
+    code: string,
+    meta?: RequestMeta,
+    fallbackSecret?: string,
+  ) {
+    const cleanCode = String(code || '').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(cleanCode)) {
+      throw new BadRequestException('Invalid authenticator code. Please check your app time sync and try again.');
     }
-    if (!verifyTotpCode(cleanSecret, code, 1)) {
-      throw new BadRequestException('Invalid 6-digit Authenticator code. Please sync device time and try again.');
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        isSuperAdmin: true,
+        isDharixManager: true,
+        totpPendingSecret: true,
+        memberships: { where: { isActive: true }, take: 1, select: { businessId: true } },
+      },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    let plainSecret: string | null = null;
+    if (user.totpPendingSecret) {
+      try {
+        plainSecret = decryptSecret(user.totpPendingSecret);
+      } catch {
+        plainSecret = null;
+      }
+    }
+    if (!plainSecret && fallbackSecret) {
+      plainSecret = String(fallbackSecret).trim().toUpperCase();
+    }
+    if (!plainSecret || plainSecret.length < 16) {
+      throw new BadRequestException('No pending authenticator setup found. Please click Setup Authenticator App (QR) first.');
+    }
+
+    const verification = verifySync({
+      secret: plainSecret,
+      token: cleanCode,
+      epochTolerance: 30,
+    });
+    if (!verification?.valid) {
+      throw new BadRequestException('Invalid authenticator code. Please check your app time sync and try again.');
     }
 
     const recovery = generateRecoveryCodes(8);
-    const encrypted = encryptSecret(cleanSecret);
+    const encrypted = encryptSecret(plainSecret);
 
-    const updated = await this.prisma.user.update({
+    await this.prisma.user.update({
       where: { id: userId },
       data: {
         totpSecret: encrypted,
+        totpPendingSecret: null,
+        totpEnabled: true,
         twoFactorEnabled: true,
         twoFactorMethod: 'BOTH',
+        twoFactorChannel: 'TOTP',
         twoFactorRecoveryCodes: recovery.hashed,
       },
-      select: { email: true, isSuperAdmin: true, isDharixManager: true },
     });
 
+    const isMaster = Boolean(user.isSuperAdmin && isMasterSuperAdminEmail(user.email));
     await this.writeAuthAuditLog({
+      businessId: user.memberships?.[0]?.businessId ?? null,
       actorUserId: userId,
-      actorRole: updated.isSuperAdmin ? 'SUPER_ADMIN' : updated.isDharixManager ? 'DHARIX_MANAGER' : 'COMPANY_OWNER',
-      action: 'TWO_FACTOR_ENABLED',
-      reason: `Authenticator App (TOTP) activated with 8 recovery codes for ${updated.email}`,
+      actorRole: isMaster ? 'SUPER_ADMIN' : user.isDharixManager ? 'DHARIX_MANAGER' : 'COMPANY_OWNER',
+      action: 'TOTP_ENABLED',
+      reason: `Authenticator App (RFC 6238 TOTP) linked and verified for ${user.email}`,
       meta,
     });
 
     return {
       enabled: true,
+      totpEnabled: true,
       method: 'BOTH',
       recoveryCodes: recovery.plain,
     };
+  }
+
+  async disableTotp(userId: string, currentPassword?: string, meta?: RequestMeta) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        passwordHash: true,
+        isSuperAdmin: true,
+        isDharixManager: true,
+        emailVerified: true,
+        twoFactorChannel: true,
+        memberships: { where: { isActive: true }, take: 1, select: { businessId: true } },
+      },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const isMaster = Boolean(user.isSuperAdmin && isMasterSuperAdminEmail(user.email));
+    if (isMaster) {
+      throw new ForbiddenException({
+        code: 'ACCESS_NOT_GRANTED',
+        message: 'Master Super Admin 2FA is permanently enforced. Use Re-link Authenticator App to switch devices.',
+      });
+    }
+
+    if (currentPassword && currentPassword.trim()) {
+      const ok = await this.hashService.compare(currentPassword, user.passwordHash);
+      if (!ok) {
+        throw new UnauthorizedException('Incorrect password.');
+      }
+    }
+
+    const keepMandatoryEmail2fa = Boolean(user.isDharixManager);
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        totpEnabled: false,
+        totpSecret: null,
+        totpPendingSecret: null,
+        twoFactorMethod: 'EMAIL_OTP',
+        twoFactorChannel: keepMandatoryEmail2fa ? 'EMAIL' : 'NONE',
+        twoFactorEnabled: keepMandatoryEmail2fa,
+      },
+    });
+
+    await this.writeAuthAuditLog({
+      businessId: user.memberships?.[0]?.businessId ?? null,
+      actorUserId: userId,
+      actorRole: user.isDharixManager ? 'DHARIX_MANAGER' : 'COMPANY_OWNER',
+      action: 'TOTP_DISABLED',
+      reason: `Authenticator App (TOTP) unlinked for ${user.email}`,
+      meta,
+    });
+
+    return {
+      totpEnabled: false,
+      twoFactorEnabled: keepMandatoryEmail2fa,
+    };
+  }
+
+  async confirmTotpSetup(userId: string, secret: string, code: string, meta?: RequestMeta) {
+    return this.verifyTotpSetup(userId, code, meta, secret);
   }
 
   async toggleTwoFactor(

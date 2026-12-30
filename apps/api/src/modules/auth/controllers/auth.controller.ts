@@ -124,6 +124,22 @@ export class ConfirmTotpDto {
   code!: string;
 }
 
+export class VerifyTotpSetupDto {
+  @IsString()
+  @MinLength(6)
+  code!: string;
+
+  @IsOptional()
+  @IsString()
+  secret?: string;
+}
+
+export class DisableTotpDto {
+  @IsOptional()
+  @IsString()
+  currentPassword?: string;
+}
+
 export class ToggleTwoFactorDto {
   @IsBoolean()
   enabled!: boolean;
@@ -318,11 +334,32 @@ export class AuthController {
     return this.authService.initiateTotpSetup(req.user.id);
   }
 
+  @Post('totp/setup')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async setupTotpV2(@Request() req: AuthenticatedRequest) {
+    return this.authService.initiateTotpSetup(req.user.id);
+  }
+
   @Post('2fa/totp/confirm')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   async confirmTotp(@Request() req: AuthenticatedRequest, @Body() body: ConfirmTotpDto) {
-    return this.authService.confirmTotpSetup(req.user.id, body.secret, body.code, extractMeta(req));
+    return this.authService.verifyTotpSetup(req.user.id, body.code, extractMeta(req), body.secret);
+  }
+
+  @Post('totp/verify-setup')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async verifyTotpSetup(@Request() req: AuthenticatedRequest, @Body() body: VerifyTotpSetupDto) {
+    return this.authService.verifyTotpSetup(req.user.id, body.code, extractMeta(req), body.secret);
+  }
+
+  @Post('totp/disable')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async disableTotp(@Request() req: AuthenticatedRequest, @Body() body: DisableTotpDto) {
+    return this.authService.disableTotp(req.user.id, body?.currentPassword, extractMeta(req));
   }
 
   @Post('2fa/toggle')

@@ -15,6 +15,7 @@ export class AppPrismaService extends PrismaClient implements OnModuleInit {
     await this.$connect();
     await this.ensureCompaniesColumns();
     await this.ensureStoreReceiptConfigColumns();
+    await this.ensureUserTotpColumns();
   }
 
   /**
@@ -76,6 +77,24 @@ export class AppPrismaService extends PrismaClient implements OnModuleInit {
     } catch (err) {
       this.logger.warn(
         `Non-fatal store_receipt_configs column auto-sync skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Idempotent startup guard: guarantees TOTP columns exist on `users`
+   * in production PostgreSQL/Supabase without ever dropping data.
+   */
+  private async ensureUserTotpColumns() {
+    try {
+      await this.$executeRawUnsafe(`
+        ALTER TABLE "users"
+          ADD COLUMN IF NOT EXISTS "totpEnabled" BOOLEAN NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS "totpPendingSecret" TEXT;
+      `);
+    } catch (err) {
+      this.logger.warn(
+        `Non-fatal users TOTP column auto-sync skipped: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

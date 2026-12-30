@@ -179,22 +179,23 @@ export default function LoginPage() {
       }
 
       if (data?.requiresTwoFactor && data?.challengeToken) {
+        const hasLinkedTotp = Boolean(data.totpEnabled || data.hasTotp);
         const resolvedChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' =
-          data.channel === 'SMS_WHATSAPP' || data.method === 'SMS_WHATSAPP'
-            ? 'SMS_WHATSAPP'
-            : data.channel === 'TOTP' || data.method === 'TOTP'
-              ? 'TOTP'
+          hasLinkedTotp || data.channel === 'TOTP' || data.method === 'TOTP'
+            ? 'TOTP'
+            : data.channel === 'SMS_WHATSAPP' || data.method === 'SMS_WHATSAPP'
+              ? 'SMS_WHATSAPP'
               : 'EMAIL';
         setTwoFactorChallenge({
           challengeToken: data.challengeToken,
           channel: resolvedChannel,
           maskedEmail: data.maskedDestination || data.maskedEmail || 'your verified contact',
           method: data.method || 'EMAIL_OTP',
-          hasTotp: Boolean(data.hasTotp),
+          hasTotp: hasLinkedTotp,
           expiresInSeconds: Number(data.expiresInSeconds) || 300,
           deliveryMode: data.deliveryMode,
         });
-        setUseFallbackCodeMode(resolvedChannel === 'TOTP');
+        setUseFallbackCodeMode(hasLinkedTotp || resolvedChannel === 'TOTP');
         setOtpCode('');
         setOtpTimerEpoch((prev) => prev + 1);
         setResendNotice(null);
@@ -478,30 +479,70 @@ export default function LoginPage() {
             {/* Form or 2FA Step */}
             {twoFactorChallenge ? (
               <form onSubmit={handleVerifyOtpSubmit} className="space-y-3.5" data-testid="two-factor-form">
+                {twoFactorChallenge.hasTotp && (
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseFallbackCodeMode(true);
+                        setOtpCode('');
+                        setError(null);
+                      }}
+                      className={`rounded-lg py-2 px-2.5 font-bold transition-all ${
+                        useFallbackCodeMode
+                          ? 'bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                      }`}
+                    >
+                      Authenticator App (TOTP)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseFallbackCodeMode(false);
+                        setOtpCode('');
+                        setError(null);
+                      }}
+                      className={`rounded-lg py-2 px-2.5 font-bold transition-all ${
+                        !useFallbackCodeMode
+                          ? 'bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                      }`}
+                    >
+                      Email OTP (Fallback)
+                    </button>
+                  </div>
+                )}
+
                 <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-[#EFF6FF] dark:bg-blue-950/40 p-3.5 text-xs space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-black text-[#0B1E3B] dark:text-blue-200 flex items-center gap-1.5">
                       <ShieldCheck className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
-                      <span>Two-Factor Verification Required</span>
+                      <span>
+                        {useFallbackCodeMode && twoFactorChallenge.hasTotp
+                          ? 'Authenticator App Verification'
+                          : 'Two-Factor Verification Required'}
+                      </span>
                     </p>
-                    <span
-                      data-testid="otp-countdown-timer"
-                      className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-black ${
-                        otpSecondsLeft > 30
-                          ? 'bg-white/90 dark:bg-slate-900 text-[#1D4ED8] border border-blue-200 dark:border-blue-800'
-                          : 'bg-[#FEF2F2] text-[#DC2626] border border-red-300'
-                      }`}
-                    >
-                      {otpSecondsLeft > 0
-                        ? `${String(Math.floor(otpSecondsLeft / 60)).padStart(2, '0')}:${String(otpSecondsLeft % 60).padStart(2, '0')}`
-                        : 'Expired'}
-                    </span>
+                    {!useFallbackCodeMode && (
+                      <span
+                        data-testid="otp-countdown-timer"
+                        className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-black ${
+                          otpSecondsLeft > 30
+                            ? 'bg-white/90 dark:bg-slate-900 text-[#1D4ED8] border border-blue-200 dark:border-blue-800'
+                            : 'bg-[#FEF2F2] text-[#DC2626] border border-red-300'
+                        }`}
+                      >
+                        {otpSecondsLeft > 0
+                          ? `${String(Math.floor(otpSecondsLeft / 60)).padStart(2, '0')}:${String(otpSecondsLeft % 60).padStart(2, '0')}`
+                          : 'Expired'}
+                      </span>
+                    )}
                   </div>
                   <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                     {useFallbackCodeMode ? (
                       <>
-                        Enter the 6-digit code from your <strong>Authenticator App (TOTP)</strong> or a 1-time{' '}
-                        <strong>Recovery Code</strong>.
+                        Open <strong>Google Authenticator, Authy, Microsoft Authenticator, or 1Password</strong> and enter the live 6-digit code (or a 1-time recovery code).
                       </>
                     ) : twoFactorChallenge.channel === 'SMS_WHATSAPP' ? (
                       <>

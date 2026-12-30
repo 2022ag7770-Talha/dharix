@@ -15,11 +15,11 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { evaluatePasswordStrength, PasswordStrengthMeter } from '@/components/auth/password-strength-meter';
 import { useAuth } from '@/contexts/auth-context';
-import { generateQrMatrix } from '@/lib/qrcode';
 import { resources } from '@/lib/resources';
 
 function formatDeviceLabel(ua?: string | null): string {
@@ -63,8 +63,13 @@ export function SecuritySessionsPanel() {
   const [contactOtpCode, setContactOtpCode] = useState('');
 
   // TOTP & Recovery state
-  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{
+    qrCodeDataUrl: string;
+    manualKey: string;
+    otpauthUrl: string;
+  } | null>(null);
   const [totpVerifyCode, setTotpVerifyCode] = useState('');
+  const [totpModalError, setTotpModalError] = useState<string | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -133,8 +138,13 @@ export function SecuritySessionsPanel() {
   const setupTotpMutation = useMutation({
     mutationFn: resources.authSetupTotp,
     onSuccess: (data) => {
-      setTotpSetup({ secret: data.secret, otpauthUri: data.otpauthUri });
+      setTotpSetup({
+        qrCodeDataUrl: data.qrCodeDataUrl,
+        manualKey: data.manualKey || data.secret,
+        otpauthUrl: data.otpauthUrl || data.otpauthUri,
+      });
       setTotpVerifyCode('');
+      setTotpModalError(null);
       setFeedback(null);
     },
     onError: (err: { response?: { data?: { message?: string } }; message?: string }) => {
@@ -145,20 +155,44 @@ export function SecuritySessionsPanel() {
   const confirmTotpMutation = useMutation({
     mutationFn: () => {
       if (!totpSetup) throw new Error('No setup active');
-      return resources.authConfirmTotp(totpSetup.secret, totpVerifyCode.trim());
+      return resources.authVerifyTotpSetup(totpVerifyCode.trim());
     },
     onSuccess: (res) => {
       setTotpSetup(null);
       setTotpVerifyCode('');
+      setTotpModalError(null);
       setRecoveryCodes(res.recoveryCodes);
       setFeedback({
         type: 'success',
-        text: 'Authenticator App (TOTP) activated! Save your 8 one-time recovery codes below in a secure place.',
+        text: 'Authenticator App (TOTP) linked & verified! Save your 8 one-time recovery codes below in a secure place.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['auth-security-profile'] });
+    },
+    onError: (err: { response?: { data?: { message?: string | string[] } }; message?: string }) => {
+      const raw = err?.response?.data?.message;
+      const msg = Array.isArray(raw)
+        ? raw.join(', ')
+        : typeof raw === 'string' && raw.trim()
+          ? raw
+          : err?.message || 'Invalid authenticator code. Please check your app time sync and try again.';
+      setTotpModalError(msg);
+    },
+  });
+
+  const disableTotpMutation = useMutation({
+    mutationFn: () => resources.authDisableTotp(),
+    onSuccess: () => {
+      setFeedback({
+        type: 'success',
+        text: 'Authenticator App (TOTP) unlinked from your account.',
       });
       queryClient.invalidateQueries({ queryKey: ['auth-security-profile'] });
     },
     onError: (err: { response?: { data?: { message?: string } }; message?: string }) => {
-      setFeedback({ type: 'error', text: err?.response?.data?.message || err?.message || 'Invalid 6-digit TOTP code.' });
+      setFeedback({
+        type: 'error',
+        text: err?.response?.data?.message || err?.message || 'Could not unlink Authenticator App.',
+      });
     },
   });
 
@@ -247,7 +281,7 @@ export function SecuritySessionsPanel() {
   };
 
   const profile = profileQuery.data;
-  const qrMatrix = totpSetup ? generateQrMatrix(totpSetup.otpauthUri) : null;
+  const isTotpLinked = Boolean(profile?.totpEnabled || profile?.hasTotpConfigured);
   const pwdStrength = evaluatePasswordStrength(newPassword);
 
   return (
@@ -577,90 +611,193 @@ export function SecuritySessionsPanel() {
                 <span className="text-xs font-black text-foreground">Authenticator App (TOTP — Google Auth / Authy)</span>
               </div>
               <span
-                className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                  profile?.hasTotpConfigured
-                    ? 'bg-[#ECFDF5] text-[#059669]'
-                    : 'bg-muted text-muted-foreground'
+                data-testid="totp-status-badge"
+                className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                  isTotpLinked
+                    ? 'bg-[#ECFDF5] text-[#059669] border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                    : 'bg-muted text-muted-foreground border border-border'
                 }`}
               >
-                {profile?.hasTotpConfigured ? 'Linked' : 'Not Linked'}
+                {isTotpLinked ? 'Linked' : 'Not Linked'}
               </span>
             </div>
             <p className="text-xs text-muted-foreground">
-              Generate offline 6-digit login codes using Google Authenticator, Authy, or 1Password without waiting for email delivery.
+              Generate offline 6-digit login codes using Google Authenticator, Authy, Microsoft Authenticator, or 1Password without waiting for email delivery.
             </p>
-            {!totpSetup ? (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                data-testid="setup-totp-btn"
                 disabled={setupTotpMutation.isPending}
                 onClick={() => setupTotpMutation.mutate()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] px-3.5 text-xs font-bold text-white shadow-xs"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] hover:brightness-110 px-3.5 text-xs font-bold text-white shadow-xs transition-all disabled:opacity-60"
               >
                 <QrCode className="h-3.5 w-3.5" />
-                <span>{profile?.hasTotpConfigured ? 'Re-link Authenticator App' : 'Setup Authenticator App (QR)'}</span>
+                <span>
+                  {setupTotpMutation.isPending
+                    ? 'Generating QR...'
+                    : isTotpLinked
+                      ? 'Re-link Authenticator App'
+                      : 'Setup Authenticator App (QR)'}
+                </span>
               </button>
-            ) : (
-              <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row items-center gap-4">
-                  {qrMatrix && (
-                    <div className="rounded-xl border border-slate-200 bg-white p-2.5 shrink-0">
-                      <svg width="128" height="128" viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`} aria-label="TOTP Authenticator QR">
-                        <rect width="100%" height="100%" fill="#ffffff" />
-                        {qrMatrix.map((row, rIdx) =>
-                          row.map((cell, cIdx) =>
-                            cell ? <rect key={`${rIdx}-${cIdx}`} x={cIdx} y={rIdx} width={1} height={1} fill="#0B1E3B" /> : null,
-                          ),
-                        )}
-                      </svg>
+
+              {isTotpLinked && !profile?.isMasterSuperAdmin && (
+                <button
+                  type="button"
+                  disabled={disableTotpMutation.isPending}
+                  onClick={() => {
+                    if (window.confirm('Unlink Authenticator App (TOTP) from your account?')) {
+                      disableTotpMutation.mutate();
+                    }
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-[#FEF2F2] dark:bg-red-950/30 px-3 text-xs font-bold text-[#DC2626] dark:text-red-300 hover:bg-[#DC2626] hover:text-white transition-colors disabled:opacity-50"
+                >
+                  <span>{disableTotpMutation.isPending ? 'Unlinking...' : 'Unlink'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* TOTP Authenticator App QR Setup Modal (#0B1E3B / #1D4ED8) */}
+          {totpSetup && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto"
+              onClick={() => setTotpSetup(null)}
+            >
+              <div
+                className="w-full max-w-md rounded-2xl border border-border bg-card shadow-2xl overflow-hidden my-auto"
+                onClick={(e) => e.stopPropagation()}
+                data-testid="totp-setup-modal"
+              >
+                <div
+                  className="flex items-center justify-between px-5 py-4 text-white"
+                  style={{ background: 'linear-gradient(135deg, #0B1E3B 0%, #1D4ED8 100%)' }}
+                >
+                  <div className="flex items-center gap-2">
+                    <QrCode className="h-4 w-4 text-emerald-300" />
+                    <div>
+                      <h3 className="text-sm font-black tracking-tight">Setup Authenticator App (TOTP)</h3>
+                      <p className="text-[11px] text-blue-100">
+                        Google Authenticator · Authy · Microsoft Authenticator · 1Password
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTotpSetup(null)}
+                    aria-label="Close TOTP setup modal"
+                    className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setTotpModalError(null);
+                    confirmTotpMutation.mutate();
+                  }}
+                  className="p-5 space-y-4 text-xs"
+                >
+                  {totpModalError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-red-300 dark:border-red-900 bg-[#FEF2F2] dark:bg-red-950/40 px-3 py-2.5 text-xs font-semibold text-[#DC2626] dark:text-red-300 flex items-start gap-2"
+                    >
+                      <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{totpModalError}</span>
                     </div>
                   )}
-                  <div className="space-y-2 text-xs min-w-0 flex-1">
-                    <p className="font-bold text-foreground">Manual Setup Key (Base32):</p>
+
+                  {/* Step 1: Real Scannable QR Code PNG */}
+                  <div className="flex flex-col items-center text-center space-y-2">
+                    <p className="font-bold text-foreground">
+                      1. Scan this QR code in your Authenticator App
+                    </p>
+                    <div className="rounded-2xl border-2 border-[#0B1E3B]/15 bg-white p-3 shadow-xs">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={totpSetup.qrCodeDataUrl}
+                        alt="Dharix TOTP Authenticator QR Code"
+                        width={196}
+                        height={196}
+                        className="h-48 w-48 object-contain"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Step 2: Copyable Base32 Manual Setup Key */}
+                  <div className="space-y-1.5 rounded-xl border border-border bg-muted/30 p-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      2. Or enter this Base32 manual key
+                    </p>
                     <div className="flex items-center gap-2">
-                      <code className="rounded-lg border border-border bg-muted px-2.5 py-1.5 font-mono text-xs font-black tracking-wider break-all">
-                        {totpSetup.secret}
+                      <code
+                        data-testid="totp-manual-key"
+                        className="flex-1 rounded-lg border border-border bg-background px-2.5 py-2 font-mono text-xs font-black tracking-wider text-foreground break-all select-all"
+                      >
+                        {totpSetup.manualKey}
                       </code>
                       <button
                         type="button"
-                        onClick={() => copyText('totp', totpSetup.secret)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-bold hover:bg-muted shrink-0"
+                        onClick={() => copyText('totp', totpSetup.manualKey)}
+                        className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#1D4ED8]/30 bg-[#EFF6FF] dark:bg-blue-950/50 px-3 text-xs font-bold text-[#1D4ED8] dark:text-blue-300 hover:bg-blue-100 shrink-0"
                       >
-                        <Copy className="h-3 w-3" />
-                        <span>{copiedKey === 'totp' ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Enter the 6-digit code shown in your authenticator app to confirm and activate:
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <input
-                        value={totpVerifyCode}
-                        onChange={(e) => setTotpVerifyCode(e.target.value)}
-                        placeholder="6-digit code"
-                        maxLength={6}
-                        className="h-9 w-36 rounded-xl border border-border bg-background px-3 font-mono text-sm font-black tracking-widest"
-                      />
-                      <button
-                        type="button"
-                        disabled={confirmTotpMutation.isPending || totpVerifyCode.trim().length !== 6}
-                        onClick={() => confirmTotpMutation.mutate()}
-                        className="h-9 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        {confirmTotpMutation.isPending ? 'Verifying...' : 'Confirm & Activate'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTotpSetup(null)}
-                        className="h-9 rounded-xl border border-border px-3 text-xs font-bold text-muted-foreground"
-                      >
-                        Cancel
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>{copiedKey === 'totp' ? 'Copied!' : 'Copy'}</span>
                       </button>
                     </div>
                   </div>
-                </div>
+
+                  {/* Step 3: Live 6-Digit Verification Input */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="totp-verify-code"
+                      className="block font-bold text-foreground"
+                    >
+                      3. Enter the live 6-digit code from your app to verify &amp; link
+                    </label>
+                    <input
+                      id="totp-verify-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      autoFocus
+                      required
+                      maxLength={6}
+                      value={totpVerifyCode}
+                      onChange={(e) => {
+                        setTotpVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (totpModalError) setTotpModalError(null);
+                      }}
+                      placeholder="000000"
+                      className="w-full h-11 rounded-xl border border-border bg-background px-4 text-center font-mono text-lg font-black tracking-[0.35em] text-foreground focus:border-[#1D4ED8] focus:ring-2 focus:ring-blue-600/20"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setTotpSetup(null)}
+                      className="flex-1 h-10 rounded-xl border border-border bg-background text-xs font-bold text-muted-foreground hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      data-testid="verify-link-totp-btn"
+                      disabled={confirmTotpMutation.isPending || totpVerifyCode.trim().length !== 6}
+                      className="flex-1 h-10 rounded-xl bg-gradient-to-r from-[#0B1E3B] to-[#1D4ED8] hover:brightness-110 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                    >
+                      {confirmTotpMutation.isPending ? 'Verifying...' : 'Verify & Link'}
+                    </button>
+                  </div>
+                </form>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* 8 One-Time Recovery Codes Card */}
           <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">

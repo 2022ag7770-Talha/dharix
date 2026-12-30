@@ -2428,6 +2428,7 @@ export const resources = {
         twoFactorEnabled: boolean;
         twoFactorMethod: string;
         twoFactorChannel: 'EMAIL' | 'SMS_WHATSAPP' | 'TOTP' | 'NONE' | string;
+        totpEnabled?: boolean;
         hasTotpConfigured: boolean;
         recoveryCodesRemaining: number;
         tokenVersion: number;
@@ -2454,7 +2455,28 @@ export const resources = {
       .then((res) => res.data),
   authSetupTotp: () =>
     api
-      .post<{ secret: string; otpauthUri: string; email: string; issuer: string }>('/auth/2fa/totp/setup')
+      .post<{
+        qrCodeDataUrl: string;
+        manualKey: string;
+        otpauthUrl: string;
+        secret: string;
+        otpauthUri: string;
+        email: string;
+        issuer: string;
+      }>('/auth/totp/setup')
+      .then((res) => res.data),
+  authVerifyTotpSetup: (code: string) =>
+    api
+      .post<{ enabled: boolean; totpEnabled: boolean; method: string; recoveryCodes: string[] }>(
+        '/auth/totp/verify-setup',
+        { code },
+      )
+      .then((res) => res.data),
+  authDisableTotp: (currentPassword?: string) =>
+    api
+      .post<{ totpEnabled: boolean; twoFactorEnabled: boolean }>('/auth/totp/disable', {
+        ...(currentPassword ? { currentPassword } : {}),
+      })
       .then((res) => res.data),
   authConfirmTotp: (secret: string, code: string) =>
     api
